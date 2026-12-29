@@ -319,10 +319,12 @@ fun GlassDockPlayer(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                AsyncImage(
-                    model = coil.request.ImageRequest.Builder(LocalContext.current).data(thumbnailUrl).build(),
+                AuraThumbnailImage(
+                    url = thumbnailUrl,
                     contentDescription = "Album Cover",
                     contentScale = ContentScale.Crop,
+                    placeholderIcon = Icons.Filled.MusicNote,
+                    placeholderTint = Color(0xFF9CA3AF),
                     modifier = Modifier
                         .size(48.dp)
                         .clip(RoundedCornerShape(8.dp))

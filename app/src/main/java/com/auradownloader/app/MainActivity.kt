@@ -229,6 +229,148 @@ object ApiSecurity {
     fun getHealthUrl(): String = getBaseUrl() + "/api/health"
 }
 
+const val BROWSER_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+
+private fun JSONObject.optNonNullString(vararg keys: String): String {
+    for (key in keys) {
+        if (!has(key) || isNull(key)) continue
+        val value = optString(key, "").trim()
+        if (value.isNotEmpty() && !value.equals("null", ignoreCase = true)) {
+            return value
+        }
+    }
+    return ""
+}
+
+private fun decodeHtmlEntities(input: String): String {
+    return input
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+}
+
+fun normalizeMediaUrl(rawUrl: String?, baseApiUrl: String = ApiSecurity.getBaseUrl()): String {
+    if (rawUrl.isNullOrBlank()) return ""
+    var cleaned = decodeHtmlEntities(rawUrl.trim())
+    if (cleaned.equals("null", ignoreCase = true)) return ""
+    if (cleaned.startsWith("data:image/", ignoreCase = true)) return cleaned
+    if (cleaned.startsWith("//")) cleaned = "https:$cleaned"
+    else if (cleaned.startsWith("/")) cleaned = baseApiUrl.trimEnd('/') + cleaned
+    else if (cleaned.startsWith("http://", ignoreCase = true) &&
+        !cleaned.contains("localhost", ignoreCase = true) &&
+        !cleaned.contains("127.0.0.1") &&
+        !cleaned.contains("10.0.2.2")
+    ) {
+        cleaned = "https://" + cleaned.substring(7)
+    }
+    return cleaned
+}
+
+fun buildProxyThumbnailUrl(directUrl: String): String {
+    return try {
+        ApiSecurity.getProxyUrl() + "?url=" + URLEncoder.encode(directUrl, "UTF-8") + "&filename=thumbnail.jpg"
+    } catch (_: Exception) {
+        directUrl
+    }
+}
+
+private fun resolveCoilModelData(url: String): Any {
+    if (url.startsWith("data:image/", ignoreCase = true)) {
+        val commaIdx = url.indexOf(',')
+        if (commaIdx != -1) {
+            return try {
+                android.util.Base64.decode(url.substring(commaIdx + 1), android.util.Base64.DEFAULT)
+            } catch (_: Exception) {
+                url
+            }
+        }
+    }
+    return url
+}
+
+fun buildThumbnailRequest(context: Context, rawUrl: String): coil.request.ImageRequest {
+    val normalized = normalizeMediaUrl(rawUrl)
+    val builder = coil.request.ImageRequest.Builder(context)
+        .data(resolveCoilModelData(normalized))
+        .crossfade(true)
+        .allowHardware(false)
+        .addHeader("User-Agent", BROWSER_USER_AGENT)
+        .addHeader("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+    if (normalized.startsWith(ApiSecurity.getBaseUrl(), ignoreCase = true)) {
+        builder.addHeader("X-Aura-Api-Key", ApiSecurity.API_KEY)
+    }
+    return builder.build()
+}
+
+@Composable
+fun AuraThumbnailImage(
+    url: String,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+    placeholderIcon: ImageVector? = Icons.Filled.Image,
+    placeholderTint: Color = Color.Gray
+) {
+    val context = LocalContext.current
+    val normalized = remember(url) { normalizeMediaUrl(url) }
+    val candidates = remember(normalized) {
+        if (normalized.isEmpty()) {
+            emptyList()
+        } else if (normalized.startsWith("data:image/", ignoreCase = true)) {
+            listOf(normalized)
+        } else {
+            val list = mutableListOf(normalized)
+            if (normalized.contains("i.ytimg.com/vi/") && !normalized.contains("/hqdefault.jpg")) {
+                val ytFallback = normalized.replace(Regex("""/(maxresdefault|sddefault|mqdefault|default)\.(jpg|webp)"""), "/hqdefault.jpg")
+                if (ytFallback != normalized) list.add(ytFallback)
+            }
+            if (normalized.startsWith("https://", ignoreCase = true) &&
+                !normalized.startsWith(ApiSecurity.getBaseUrl(), ignoreCase = true) &&
+                !normalized.contains("/api/proxy-download", ignoreCase = true)
+            ) {
+                list.add(buildProxyThumbnailUrl(normalized))
+            }
+            list.distinct()
+        }
+    }
+
+    var attemptIndex by remember(normalized) { mutableIntStateOf(0) }
+    var loaded by remember(normalized) { mutableStateOf(false) }
+    var failedAll by remember(normalized) { mutableStateOf(false) }
+
+    val currentUrl = candidates.getOrNull(attemptIndex)
+
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        if (placeholderIcon != null && (!loaded || currentUrl == null || failedAll)) {
+            Icon(
+                imageVector = placeholderIcon,
+                contentDescription = null,
+                tint = placeholderTint,
+                modifier = Modifier.size(32.dp)
+            )
+        }
+        if (currentUrl != null && !failedAll) {
+            AsyncImage(
+                model = remember(currentUrl) { buildThumbnailRequest(context, currentUrl) },
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                onSuccess = { loaded = true },
+                onError = {
+                    if (attemptIndex + 1 < candidates.size) {
+                        attemptIndex += 1
+                    } else {
+                        failedAll = true
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
 enum class Platform(
     val displayName: String,
     val brandColor: Color,
@@ -304,62 +446,148 @@ fun startMusicServiceSafely(context: Context) {
 
 data class FastMeta(val title: String, val thumbnailUrl: String, val streamUrl: String? = null)
 
+private val metaHttpClient by lazy {
+    okHttpClient.newBuilder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .writeTimeout(6, TimeUnit.SECONDS)
+        .build()
+}
+
+private fun fetchOpenGraphMeta(url: String): FastMeta? {
+    return try {
+        val req = Request.Builder()
+            .url(url)
+            .addHeader("User-Agent", BROWSER_USER_AGENT)
+            .addHeader("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .addHeader("Accept-Language", "en-US,en;q=0.9")
+            .get()
+            .build()
+        metaHttpClient.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return null
+            val contentType = res.header("Content-Type") ?: ""
+            if (!contentType.contains("text/html", ignoreCase = true) && contentType.isNotEmpty()) return null
+            val html = res.body?.string()?.take(200_000) ?: return null
+            val imgRegex = Regex(
+                """<meta[^>]+(?:property|name)=["'](?:og:image|og:image:secure_url|twitter:image|twitter:image:src)["'][^>]+content=["']([^"']+)["']""",
+                RegexOption.IGNORE_CASE
+            )
+            val imgRegexRev = Regex(
+                """<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:image|og:image:secure_url|twitter:image|twitter:image:src)["']""",
+                RegexOption.IGNORE_CASE
+            )
+            val titleRegex = Regex(
+                """<meta[^>]+(?:property|name)=["'](?:og:title|twitter:title)["'][^>]+content=["']([^"']+)["']""",
+                RegexOption.IGNORE_CASE
+            )
+            val titleRegexRev = Regex(
+                """<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:title|twitter:title)["']""",
+                RegexOption.IGNORE_CASE
+            )
+            val rawImg = imgRegex.find(html)?.groupValues?.getOrNull(1)
+                ?: imgRegexRev.find(html)?.groupValues?.getOrNull(1)
+                ?: ""
+            val rawTitle = titleRegex.find(html)?.groupValues?.getOrNull(1)
+                ?: titleRegexRev.find(html)?.groupValues?.getOrNull(1)
+                ?: ""
+            val thumb = normalizeMediaUrl(rawImg)
+            val title = decodeHtmlEntities(rawTitle.trim())
+            if (thumb.isNotEmpty() || title.isNotEmpty()) FastMeta(title, thumb) else null
+        }
+    } catch (_: Exception) {
+        null
+    }
+}
+
 fun fetchFastMeta(url: String): FastMeta? {
-    val lower = url.lowercase().trim()
+    val cleanUrl = url.trim()
+    val lower = cleanUrl.lowercase()
+    val encodedUrl = try { URLEncoder.encode(cleanUrl, "UTF-8") } catch (_: Exception) { cleanUrl }
     try {
         if (lower.contains("youtube.com") || lower.contains("youtu.be")) {
-            val ytRegex = Regex("""(?:youtu\.be/|youtube\.com/(?:embed/|v/|watch\?v=|watch\?.+&v=|shorts/))([a-zA-Z0-9_-]{11})""")
-            val videoId = ytRegex.find(url)?.groupValues?.getOrNull(1)
+            val videoId = extractYouTubeVideoId(cleanUrl)
             var thumb = if (videoId != null) "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" else ""
             var title = "YouTube Video"
 
-            val oembedReq = Request.Builder().url("https://www.youtube.com/oembed?url=$url&format=json").build()
-            val oembedRes = okHttpClient.newCall(oembedReq).execute()
-            if (oembedRes.isSuccessful) {
-                val json = JSONObject(oembedRes.body?.string() ?: "")
-                title = json.optString("title", title)
-                val author = json.optString("author_name", "")
-                if (author.isNotEmpty() && !title.contains(author)) {
-                    title = "$title - $author"
+            try {
+                val oembedReq = Request.Builder()
+                    .url("https://www.youtube.com/oembed?url=$encodedUrl&format=json")
+                    .addHeader("User-Agent", BROWSER_USER_AGENT)
+                    .build()
+                metaHttpClient.newCall(oembedReq).execute().use { oembedRes ->
+                    if (oembedRes.isSuccessful) {
+                        val json = JSONObject(oembedRes.body?.string() ?: "")
+                        title = json.optNonNullString("title").ifEmpty { title }
+                        val author = json.optNonNullString("author_name")
+                        if (author.isNotEmpty() && !title.contains(author)) {
+                            title = "$title - $author"
+                        }
+                        val oThumb = normalizeMediaUrl(json.optNonNullString("thumbnail_url"))
+                        if (oThumb.isNotEmpty()) thumb = oThumb
+                    }
                 }
-                val oThumb = json.optString("thumbnail_url", "")
-                if (oThumb.isNotEmpty()) thumb = oThumb
-            }
+            } catch (_: Exception) {}
             return FastMeta(title, thumb)
         }
 
         if (lower.contains("tiktok.com")) {
-            val oembedReq = Request.Builder().url("https://www.tiktok.com/oembed?url=$url").build()
-            val oembedRes = okHttpClient.newCall(oembedReq).execute()
-            if (oembedRes.isSuccessful) {
-                val json = JSONObject(oembedRes.body?.string() ?: "")
-                val title = json.optString("title", "TikTok Video")
-                val author = json.optString("author_name", "")
-                val displayTitle = if (author.isNotEmpty()) "$title - @$author" else title
-                val thumb = json.optString("thumbnail_url", "")
-                return FastMeta(displayTitle, thumb)
-            }
+            try {
+                val oembedReq = Request.Builder()
+                    .url("https://www.tiktok.com/oembed?url=$encodedUrl")
+                    .addHeader("User-Agent", BROWSER_USER_AGENT)
+                    .build()
+                metaHttpClient.newCall(oembedReq).execute().use { oembedRes ->
+                    if (oembedRes.isSuccessful) {
+                        val json = JSONObject(oembedRes.body?.string() ?: "")
+                        val title = json.optNonNullString("title").ifEmpty { "TikTok Video" }
+                        val author = json.optNonNullString("author_name")
+                        val displayTitle = if (author.isNotEmpty()) "$title - @$author" else title
+                        val thumb = normalizeMediaUrl(json.optNonNullString("thumbnail_url"))
+                        if (thumb.isNotEmpty()) return FastMeta(displayTitle, thumb)
+                    }
+                }
+            } catch (_: Exception) {}
         }
 
         if (lower.contains("twitter.com") || lower.contains("x.com")) {
-            val oembedReq = Request.Builder().url("https://publish.twitter.com/oembed?url=$url").build()
-            val oembedRes = okHttpClient.newCall(oembedReq).execute()
-            if (oembedRes.isSuccessful) {
-                val json = JSONObject(oembedRes.body?.string() ?: "")
-                val author = json.optString("author_name", "X Post")
-                return FastMeta("Post by $author", "")
-            }
+            val og = fetchOpenGraphMeta(cleanUrl)
+            if (og != null && og.thumbnailUrl.isNotEmpty()) return og
+            try {
+                val oembedReq = Request.Builder()
+                    .url("https://publish.twitter.com/oembed?url=$encodedUrl")
+                    .addHeader("User-Agent", BROWSER_USER_AGENT)
+                    .build()
+                metaHttpClient.newCall(oembedReq).execute().use { oembedRes ->
+                    if (oembedRes.isSuccessful) {
+                        val json = JSONObject(oembedRes.body?.string() ?: "")
+                        val author = json.optNonNullString("author_name").ifEmpty { "X Post" }
+                        return FastMeta(og?.title?.ifEmpty { "Post by $author" } ?: "Post by $author", og?.thumbnailUrl ?: "")
+                    }
+                }
+            } catch (_: Exception) {}
+            if (og != null) return og
         }
 
         if (lower.contains("reddit.com")) {
-            val oembedReq = Request.Builder().url("https://www.reddit.com/oembed?url=$url").build()
-            val oembedRes = okHttpClient.newCall(oembedReq).execute()
-            if (oembedRes.isSuccessful) {
-                val json = JSONObject(oembedRes.body?.string() ?: "")
-                val title = json.optString("title", "Reddit Post")
-                val thumb = json.optString("thumbnail_url", "")
-                return FastMeta(title, thumb)
-            }
+            try {
+                val oembedReq = Request.Builder()
+                    .url("https://www.reddit.com/oembed?url=$encodedUrl")
+                    .addHeader("User-Agent", BROWSER_USER_AGENT)
+                    .build()
+                metaHttpClient.newCall(oembedReq).execute().use { oembedRes ->
+                    if (oembedRes.isSuccessful) {
+                        val json = JSONObject(oembedRes.body?.string() ?: "")
+                        val title = json.optNonNullString("title").ifEmpty { "Reddit Post" }
+                        val thumb = normalizeMediaUrl(json.optNonNullString("thumbnail_url"))
+                        if (thumb.isNotEmpty()) return FastMeta(title, thumb)
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+
+        // OpenGraph fallback for Instagram, Facebook, Threads, Pinterest, LinkedIn, TikTok, Reddit, etc.
+        if (cleanUrl.startsWith("http://", ignoreCase = true) || cleanUrl.startsWith("https://", ignoreCase = true)) {
+            return fetchOpenGraphMeta(cleanUrl)
         }
     } catch (_: Exception) {}
     return null
@@ -389,23 +617,35 @@ fun fetchBackendApi(url: String, retryCount: Int = 1): DownloadResult? {
                 val json = rootJson.optJSONObject("data") ?: rootJson.optJSONObject("result") ?: rootJson
 
                 val success = json.optBoolean("success", rootJson.optBoolean("success", true))
-                val title = json.optString("title", 
-                            json.optString("caption",
-                            json.optString("filename", 
-                            rootJson.optString("title", "Media Download"))))
+                val title = json.optNonNullString("title", "caption", "filename")
+                    .ifEmpty { rootJson.optNonNullString("title", "caption", "filename") }
+                    .ifEmpty { "Media Download" }
 
-                val thumbnail = json.optString("thumbnail", 
-                                json.optString("cover", 
-                                json.optString("image", 
-                                json.optString("photo", ""))))
+                var thumbnail = normalizeMediaUrl(
+                    json.optNonNullString(
+                        "thumbnail", "thumbnail_url", "thumbnailUrl", "thumb",
+                        "cover", "coverUrl", "cover_url", "image", "image_url",
+                        "photo", "picture", "poster", "artwork", "albumArt", "pic"
+                    ).ifEmpty {
+                        rootJson.optNonNullString(
+                            "thumbnail", "thumbnail_url", "thumbnailUrl", "thumb",
+                            "cover", "coverUrl", "cover_url", "image", "image_url",
+                            "photo", "picture", "poster", "artwork", "albumArt", "pic"
+                        )
+                    },
+                    baseApiUrl
+                )
 
-                val rootFilename = json.optString("filename", "")
+                val mediaType = json.optNonNullString("mediaType", "media_type", "type")
+                    .ifEmpty { rootJson.optNonNullString("mediaType", "media_type", "type") }
+
+                val rootFilename = json.optNonNullString("filename")
                 val qs = mutableListOf<MediaQuality>()
+                val carousel = mutableListOf<CarouselItem>()
 
                 fun addMediaItem(rawUrl: String, rawLabel: String, rawSize: String? = null) {
-                    if (rawUrl.isEmpty()) return
-                    var itemUrl = rawUrl
-                    if (itemUrl.startsWith("/")) itemUrl = baseApiUrl + itemUrl
+                    val itemUrl = normalizeMediaUrl(rawUrl, baseApiUrl)
+                    if (itemUrl.isEmpty()) return
                     
                     val lowerUrl = itemUrl.lowercase()
                     val lowerLabel = rawLabel.lowercase()
@@ -434,9 +674,22 @@ fun fetchBackendApi(url: String, retryCount: Int = 1): DownloadResult? {
                     for (i in 0 until arr.length()) {
                         val item = arr.optJSONObject(i)
                         if (item != null) {
-                            val qUrl = item.optString("url", item.optString("src", item.optString("link", item.optString("download_url", ""))))
-                            val qLabel = item.optString("label", item.optString("resolution", item.optString("type", item.optString("quality", "Download"))))
-                            val qSize = item.optString("size", item.optString("filesize", ""))
+                            val qUrl = item.optNonNullString("url", "src", "link", "download_url")
+                            val qLabel = item.optNonNullString("label", "resolution", "type", "quality").ifEmpty { "Download" }
+                            val qSize = item.optNonNullString("size", "filesize")
+                            val itemThumb = normalizeMediaUrl(
+                                item.optNonNullString("thumbnail", "thumbnail_url", "thumbnailUrl", "thumb", "cover", "image"),
+                                baseApiUrl
+                            )
+                            if (thumbnail.isEmpty() && itemThumb.isNotEmpty()) {
+                                thumbnail = itemThumb
+                            }
+                            if (qUrl.isNotEmpty() && (item.has("thumbnail") || item.optString("type").equals("image", true) || item.optString("type").equals("photo", true))) {
+                                if (mediaType.equals("carousel", ignoreCase = true) || arr == json.optJSONArray("picker")) {
+                                    val cType = if (item.optString("type").contains("video", true) || qUrl.contains(".mp4", true)) "video" else "image"
+                                    carousel.add(CarouselItem(normalizeMediaUrl(qUrl, baseApiUrl), cType, itemThumb.ifEmpty { null }))
+                                }
+                            }
                             addMediaItem(qUrl, qLabel, qSize)
                         }
                     }
@@ -453,8 +706,16 @@ fun fetchBackendApi(url: String, retryCount: Int = 1): DownloadResult? {
                         for (i in 0 until pickerArr.length()) {
                             val item = pickerArr.optJSONObject(i)
                             if (item != null) {
-                                val pUrl = item.optString("url", item.optString("src", item.optString("photo", "")))
-                                val pType = item.optString("type", "Photo / Media #${i + 1}")
+                                val pUrl = item.optNonNullString("url", "src", "photo")
+                                val pThumb = normalizeMediaUrl(item.optNonNullString("thumbnail", "thumb", "image", "photo"), baseApiUrl)
+                                val pType = item.optNonNullString("type").ifEmpty { "Photo / Media #${i + 1}" }
+                                if (thumbnail.isEmpty() && pThumb.isNotEmpty()) {
+                                    thumbnail = pThumb
+                                }
+                                if (pUrl.isNotEmpty()) {
+                                    val cType = if (pType.contains("video", true) || pUrl.contains(".mp4", true)) "video" else "image"
+                                    carousel.add(CarouselItem(normalizeMediaUrl(pUrl, baseApiUrl), cType, pThumb.ifEmpty { null }))
+                                }
                                 addMediaItem(pUrl, pType)
                             }
                         }
@@ -462,7 +723,7 @@ fun fetchBackendApi(url: String, retryCount: Int = 1): DownloadResult? {
                 }
 
                 // 3. Process direct root url / streamUrl
-                val rootUrl = json.optString("url", json.optString("streamUrl", json.optString("downloadUrl", json.optString("link", ""))))
+                val rootUrl = json.optNonNullString("url", "streamUrl", "downloadUrl", "link")
                 if (rootUrl.isNotEmpty()) {
                     var qualityLabel = if (json.has("quality")) "Download ${json.optString("quality")}" else "Download High Quality"
                     if (rootFilename.endsWith(".mp4", ignoreCase = true) || rootUrl.contains(".mp4", ignoreCase = true)) {
@@ -476,19 +737,26 @@ fun fetchBackendApi(url: String, retryCount: Int = 1): DownloadResult? {
                 }
 
                 // 4. Process direct image / photo field
-                val photoUrl = json.optString("photo", json.optString("image", json.optString("picture", "")))
+                val photoUrl = normalizeMediaUrl(json.optNonNullString("photo", "image", "picture"), baseApiUrl)
                 if (photoUrl.isNotEmpty() && photoUrl.startsWith("http")) {
+                    if (thumbnail.isEmpty()) thumbnail = photoUrl
                     addMediaItem(photoUrl, "Photo (High Quality)")
                 }
 
                 val finalQs = qs.distinctBy { it.label + it.url }
-                val fetchedLyrics = (json.optString("syncedLyrics", "").takeIf { it.isNotEmpty() }
-                    ?: json.optString("lyrics", "").takeIf { it.isNotEmpty() })
-                val fetchedArtist = json.optString("artist", json.optString("author", json.optString("author_name", ""))).takeIf { it.isNotEmpty() }
-                val fetchedAudio = json.optString("audioUrl", json.optString("previewAudioUrl", json.optString("audio", "")))
-                    .takeIf { it.isNotEmpty() }?.let { if (it.startsWith("/")) baseApiUrl + it else it }
+                if (thumbnail.isEmpty()) {
+                    thumbnail = finalQs.firstOrNull {
+                        it.label.contains("Photo", true) || it.label.contains("Image", true) ||
+                        it.label.contains("Thumbnail", true) || it.label.contains("Cover", true) ||
+                        it.url.contains(".jpg", true) || it.url.contains(".jpeg", true) ||
+                        it.url.contains(".png", true) || it.url.contains(".webp", true)
+                    }?.url ?: ""
+                }
+                val fetchedLyrics = json.optNonNullString("syncedLyrics", "lyrics").takeIf { it.isNotEmpty() }
+                val fetchedArtist = json.optNonNullString("artist", "author", "author_name").takeIf { it.isNotEmpty() }
+                val fetchedAudio = normalizeMediaUrl(json.optNonNullString("audioUrl", "previewAudioUrl", "audio"), baseApiUrl).takeIf { it.isNotEmpty() }
 
-                if (finalQs.isNotEmpty()) {
+                if (finalQs.isNotEmpty() || carousel.isNotEmpty()) {
                     return DownloadResult(
                         success = true,
                         title = title,
@@ -496,10 +764,12 @@ fun fetchBackendApi(url: String, retryCount: Int = 1): DownloadResult? {
                         qualities = finalQs,
                         lyrics = fetchedLyrics,
                         artistName = fetchedArtist,
-                        previewAudioUrl = fetchedAudio
+                        previewAudioUrl = fetchedAudio,
+                        mediaType = mediaType,
+                        carouselItems = carousel
                     )
                 } else if (!success) {
-                    val msg = json.optString("message", json.optString("error", "Extraction failed."))
+                    val msg = json.optNonNullString("message", "error").ifEmpty { "Extraction failed." }
                     return DownloadResult(false, "", "", emptyList(), msg)
                 }
             }
@@ -829,6 +1099,15 @@ suspend fun extractWithCobalt(url: String): DownloadResult = withContext(Dispatc
 
                                     durationMs = json.optLong("duration", json.optLong("durationMs", 0L))
                                     isrcCode = json.optString("isrc", "")
+
+                                    if (thumbnailUrl.isEmpty()) {
+                                        val visualIdentityObj = json.optJSONObject("visualIdentity")
+                                        val images = visualIdentityObj?.optJSONArray("image")
+                                            ?: json.optJSONObject("coverArt")?.optJSONArray("sources")
+                                        if (images != null && images.length() > 0) {
+                                            thumbnailUrl = images.getJSONObject(0).optString("url", "")
+                                        }
+                                    }
                                 }
                             } catch (_: Exception) {}
                         }
@@ -837,7 +1116,7 @@ suspend fun extractWithCobalt(url: String): DownloadResult = withContext(Dispatc
 
                 val backendTitle = backendResult?.title?.takeIf { it.isNotEmpty() && it != "Media Download" && it != "Video Download" }
                 val displayTitle = backendTitle ?: if (artistName.isNotEmpty() && !trackTitle.contains(artistName)) "$trackTitle - $artistName" else trackTitle
-                val displayThumb = backendResult?.thumbnailUrl?.takeIf { it.isNotEmpty() } ?: thumbnailUrl
+                val displayThumb = normalizeMediaUrl(backendResult?.thumbnailUrl?.takeIf { it.isNotEmpty() } ?: thumbnailUrl)
 
                 val fullTrackTitle = trackTitle.trim()
 
@@ -956,7 +1235,9 @@ suspend fun extractWithCobalt(url: String): DownloadResult = withContext(Dispatc
 
         if (backendRes != null && backendRes.success) {
             val finalTitle = if (backendRes.title.isNotEmpty() && backendRes.title != "Video Download" && backendRes.title != "Media Download") backendRes.title else (fastMeta?.title ?: "Media Download")
-            val finalThumb = if (backendRes.thumbnailUrl.isNotEmpty()) backendRes.thumbnailUrl else (fastMeta?.thumbnailUrl ?: "")
+            val finalThumb = normalizeMediaUrl(
+                if (backendRes.thumbnailUrl.isNotEmpty()) backendRes.thumbnailUrl else (fastMeta?.thumbnailUrl ?: "")
+            )
 
             val qualities = backendRes.qualities.toMutableList()
             if (finalThumb.isNotEmpty() && qualities.none { it.label.contains("Thumbnail") || it.label.contains("Cover") }) {
@@ -968,11 +1249,15 @@ suspend fun extractWithCobalt(url: String): DownloadResult = withContext(Dispatc
                 title = finalTitle,
                 thumbnailUrl = finalThumb,
                 qualities = qualities.distinctBy { it.label + it.url },
+                previewAudioUrl = backendRes.previewAudioUrl,
+                artistName = backendRes.artistName,
+                mediaType = backendRes.mediaType,
+                carouselItems = backendRes.carouselItems,
                 lyrics = backendRes.lyrics
             )
         }
 
-        if (fastMeta != null && fastMeta.title.isNotEmpty()) {
+        if (fastMeta != null && (fastMeta.title.isNotEmpty() || fastMeta.thumbnailUrl.isNotEmpty())) {
             val fallbackQualities = mutableListOf<MediaQuality>()
             if (fastMeta.streamUrl != null && fastMeta.streamUrl.isNotEmpty()) {
                 fallbackQualities.add(MediaQuality("Direct Media Stream (MP4)", null, fastMeta.streamUrl))
@@ -988,8 +1273,8 @@ suspend fun extractWithCobalt(url: String): DownloadResult = withContext(Dispatc
             if (fallbackQualities.isNotEmpty()) {
                 return@coroutineScope DownloadResult(
                     success = true,
-                    title = fastMeta.title,
-                    thumbnailUrl = fastMeta.thumbnailUrl,
+                    title = fastMeta.title.ifEmpty { "Media Download" },
+                    thumbnailUrl = normalizeMediaUrl(fastMeta.thumbnailUrl),
                     qualities = fallbackQualities
                 )
             }
@@ -1028,8 +1313,10 @@ fun getFallbackResult(url: String): DownloadResult {
 }
 
 fun extractYouTubeVideoId(url: String): String? {
-    val regex = Regex("""(?<=v=|v/|vi=|vi/|youtu.be/|/shorts/|/e/|/embed/|/v/|/watch\?v=|&v=)([a-zA-Z0-9_-]{11})""")
-    return regex.find(url)?.groupValues?.getOrNull(1) ?: Regex("""[a-zA-Z0-9_-]{11}""").find(url)?.value
+    val lower = url.lowercase()
+    if (!lower.contains("youtube.com") && !lower.contains("youtu.be")) return null
+    val regex = Regex("""(?:youtu\.be/|youtube\.com/(?:embed/|v/|watch\?v=|watch\?.+&v=|shorts/|live/))([a-zA-Z0-9_-]{11})""")
+    return regex.find(url)?.groupValues?.getOrNull(1)
 }
 
 suspend fun verifyAudioUrl(url: String): Boolean = withContext(Dispatchers.IO) {
@@ -1573,7 +1860,7 @@ fun HomeScreen(
                 extractionProgress = 0f
                 isDownloading = true
                 result = null
-                previewThumbnailUrl = null
+                previewThumbnailUrl = extractYouTubeVideoId(sharedUrl)?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
                 previewTitle = null
 
                 try {
@@ -1583,10 +1870,9 @@ fun HomeScreen(
                     val pThumb = extResult.thumbnailUrl.ifEmpty { previewThumbnailUrl ?: "" }
                     if (pThumb.isNotEmpty()) {
                         try {
-                            val request = coil.request.ImageRequest.Builder(context)
-                                .data(pThumb)
-                                .build()
-                            withContext(Dispatchers.IO) { context.imageLoader.execute(request) }
+                            withContext(Dispatchers.IO) {
+                                context.imageLoader.execute(buildThumbnailRequest(context, pThumb))
+                            }
                         } catch (_: Exception) {}
                     }
                     result = extResult
@@ -1640,8 +1926,6 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Menu, null, tint = textColor, modifier = Modifier.size(28.dp))
-                    Spacer(modifier = Modifier.width(16.dp))
                     Image(painter = painterResource(id = R.drawable.app_logo), contentDescription = "App Logo", modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Fit)
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {
@@ -1726,7 +2010,7 @@ fun HomeScreen(
                                 extractionProgress = 0f
                                 isDownloading = true
                                 result = null
-                                previewThumbnailUrl = null
+                                previewThumbnailUrl = extractYouTubeVideoId(link)?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
                                 previewTitle = null
                                 
 
@@ -1737,10 +2021,9 @@ fun HomeScreen(
                                     val pThumb = extResult.thumbnailUrl.ifEmpty { previewThumbnailUrl ?: "" }
                                     if (pThumb.isNotEmpty()) {
                                         try {
-                                            val request = coil.request.ImageRequest.Builder(context)
-                                                .data(pThumb)
-                                                .build()
-                                            withContext(Dispatchers.IO) { context.imageLoader.execute(request) }
+                                            withContext(Dispatchers.IO) {
+                                                context.imageLoader.execute(buildThumbnailRequest(context, pThumb))
+                                            }
                                         } catch (_: Exception) {}
                                     }
                                     result = extResult
@@ -1812,113 +2095,196 @@ fun HomeScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // Features Row
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                @Composable
-                fun FeatureCard(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, desc: String, tint: Color, modifier: Modifier) {
-                    Box(modifier = modifier.clip(RoundedCornerShape(16.dp)).background(glassBg).border(1.dp, glassBorder, RoundedCornerShape(16.dp)).padding(12.dp)) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                            Icon(icon, null, tint = tint, modifier = Modifier.size(24.dp))
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(title, color = textColor, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(desc, color = subTextColor, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center, lineHeight = 14.sp)
-                        }
-                    }
-                }
-                
-                FeatureCard(Icons.Filled.VerifiedUser, "High Quality", "Best available\nquality", Color(0xFF3B82F6), Modifier.weight(1f))
-                FeatureCard(Icons.Filled.FlashOn, "Fast Download", "Lightning fast\ndownloads", Color(0xFF10B981), Modifier.weight(1f))
-                FeatureCard(Icons.Filled.Lock, "100% Secure", "Your data is safe\nwith us", Color(0xFFF59E0B), Modifier.weight(1f))
+            val downloadInteractionSource = remember { MutableInteractionSource() }
+            val isDownloadPressed by downloadInteractionSource.collectIsPressedAsState()
+            val isDarkBrandFill = selectedPlatform == Platform.THREADS || selectedPlatform == Platform.X || selectedPlatform == Platform.TIKTOK
+            val isLightBrandFill = selectedPlatform == Platform.SNAPCHAT
+            val downloadFillColor = if (isDarkBrandFill) Color(0xFF10B981) else selectedPlatform.brandColor
+            val targetFillFraction = when {
+                isDownloading -> extractionProgress.coerceIn(0.08f, 1f)
+                isDownloadPressed -> 1f
+                else -> 0f
             }
-            
-            Spacer(modifier = Modifier.height(24.dp))
+            val downloadFillFraction by animateFloatAsState(
+                targetValue = targetFillFraction,
+                animationSpec = tween(durationMillis = if (isDownloading) 180 else 300, easing = FastOutSlowInEasing),
+                label = "download_button_fill"
+            )
+            val isDownloadActive = isDownloading || isDownloadPressed
+            val downloadShadowElevation by animateDpAsState(
+                targetValue = if (isDownloadActive) 14.dp else 0.dp,
+                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                label = "download_button_shadow"
+            )
+            val restingBorderColor = if (isDarkMode) Color.White.copy(alpha = 0.2f) else Color(0xFF334155)
+            val downloadBorderColor by animateColorAsState(
+                targetValue = if (isDownloadActive) downloadFillColor else restingBorderColor,
+                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                label = "download_button_border"
+            )
+            val downloadContentColor by animateColorAsState(
+                targetValue = if (isLightBrandFill && downloadFillFraction > 0.55f) Color.Black else Color.White,
+                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                label = "download_button_content"
+            )
+            val tooltipProgress by animateFloatAsState(
+                targetValue = if (isDownloadActive) 1f else 0f,
+                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                label = "download_tooltip_progress"
+            )
+            val tooltipText = when {
+                isDownloading && extractionProgress >= 0.99f -> "100%"
+                isDownloading -> "${(extractionProgress * 100).toInt().coerceIn(1, 99)}%"
+                else -> "Download"
+            }
 
-            Button(
-                onClick = {
-                    if (url.isNotEmpty()) {
-                        coroutineScope.launch {
-                            extractionProgress = 0f
-                            MusicController.reset()
-                            isDownloading = true
-                            result = null
-                            previewThumbnailUrl = null
-                            previewTitle = null
-                            
-                            try {
-                                val extResult = kotlinx.coroutines.withTimeoutOrNull(60000L) {
-                                    extractWithCobalt(url)
-                                } ?: getFallbackResult(url)
-                                val pThumb = extResult.thumbnailUrl.ifEmpty { previewThumbnailUrl ?: "" }
-                                if (pThumb.isNotEmpty()) {
-                                    try {
-                                        val request = coil.request.ImageRequest.Builder(context)
-                                            .data(pThumb)
-                                            .build()
-                                        withContext(Dispatchers.IO) { context.imageLoader.execute(request) }
-                                    } catch (_: Exception) {}
-                                }
-                                result = extResult
-                                if (!extResult.success) {
-                                    MusicController.onExtractionFailed()
-                                }
-                            } catch (e: Exception) {
-                                val fb = getFallbackResult(url)
-                                result = fb
-                                if (!fb.success) {
-                                    MusicController.onExtractionFailed()
-                                }
-                            } finally {
-                                extractionProgress = 1.0f
-                                kotlinx.coroutines.delay(400L)
-                                isDownloading = false
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = {
+                        if (url.isNotEmpty()) {
+                            coroutineScope.launch {
                                 extractionProgress = 0f
+                                MusicController.reset()
+                                isDownloading = true
+                                result = null
+                                previewThumbnailUrl = extractYouTubeVideoId(url)?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
+                                previewTitle = null
+
+                                try {
+                                    val extResult = kotlinx.coroutines.withTimeoutOrNull(60000L) {
+                                        extractWithCobalt(url)
+                                    } ?: getFallbackResult(url)
+                                    val pThumb = extResult.thumbnailUrl.ifEmpty { previewThumbnailUrl ?: "" }
+                                    if (pThumb.isNotEmpty()) {
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                context.imageLoader.execute(buildThumbnailRequest(context, pThumb))
+                                            }
+                                        } catch (_: Exception) {}
+                                    }
+                                    result = extResult
+                                    if (!extResult.success) {
+                                        MusicController.onExtractionFailed()
+                                    }
+                                } catch (e: Exception) {
+                                    val fb = getFallbackResult(url)
+                                    result = fb
+                                    if (!fb.success) {
+                                        MusicController.onExtractionFailed()
+                                    }
+                                } finally {
+                                    extractionProgress = 1.0f
+                                    kotlinx.coroutines.delay(400L)
+                                    isDownloading = false
+                                    extractionProgress = 0f
+                                }
+                            }
+                        }
+                    },
+                    interactionSource = downloadInteractionSource,
+                    contentPadding = PaddingValues(0.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .shadow(
+                            elevation = downloadShadowElevation,
+                            shape = RoundedCornerShape(16.dp),
+                            ambientColor = downloadFillColor,
+                            spotColor = downloadFillColor
+                        )
+                        .neumorphic(isLightMode = !isDarkMode, cornerRadius = 16.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (isDarkMode) Color.Black.copy(alpha = 0.6f) else Color(0xFF0F172A))
+                        .border(
+                            1.dp,
+                            downloadBorderColor,
+                            RoundedCornerShape(16.dp)
+                        ),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.Transparent,
+                        contentColor = downloadContentColor,
+                        disabledContainerColor = Color.Transparent,
+                        disabledContentColor = downloadContentColor
+                    ),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
+                    enabled = !isDownloading
+                ) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        if (downloadFillFraction > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .fillMaxHeight(downloadFillFraction)
+                                    .align(Alignment.BottomCenter)
+                                    .background(downloadFillColor)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zIndex(1f),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (isDownloading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    color = downloadContentColor,
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    "Extracting...",
+                                    fontWeight = FontWeight.Bold,
+                                    color = downloadContentColor,
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Filled.Download,
+                                    contentDescription = null,
+                                    tint = downloadContentColor
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    "Download Now",
+                                    fontWeight = FontWeight.Bold,
+                                    color = downloadContentColor,
+                                    style = MaterialTheme.typography.titleMedium
+                                )
                             }
                         }
                     }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .neumorphic(isLightMode = !isDarkMode, cornerRadius = 16.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(if (isDarkMode) Color.Black.copy(alpha = 0.6f) else Color(0xFF0F172A))
-                    .border(
-                        1.dp,
-                        if (isDarkMode) Color.White.copy(alpha = 0.2f) else Color(0xFF334155),
-                        RoundedCornerShape(16.dp)
-                    ),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color.Transparent,
-                    contentColor = Color.White
-                ),
-                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
-                enabled = !isDownloading
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
+                }
+
+                // Floating tooltip indicator sliding below the Download button on press/extraction
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .zIndex(5f)
+                        .graphicsLayer {
+                            alpha = tooltipProgress
+                            translationY = tooltipProgress * 14.dp.toPx()
+                        }
+                        .shadow(
+                            elevation = if (isDownloadActive) 6.dp else 0.dp,
+                            shape = RoundedCornerShape(8.dp),
+                            ambientColor = downloadFillColor,
+                            spotColor = downloadFillColor
+                        )
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(downloadFillColor)
+                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    if (isDownloading) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            "Extracting...",
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                    } else {
-                        Icon(Icons.Filled.Download, contentDescription = null, tint = Color.White)
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            "Download Now",
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                    }
+                    Text(
+                        text = tooltipText,
+                        color = if (isLightBrandFill) Color.Black else Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
                 }
             }
             
@@ -1987,7 +2353,15 @@ fun HomeScreen(
                             }
                             Spacer(modifier = Modifier.height(16.dp))
 
-                            val finalThumbnail = r.thumbnailUrl.ifEmpty { previewThumbnailUrl ?: "" }
+                            val finalThumbnail = r.thumbnailUrl
+                                .ifEmpty { previewThumbnailUrl ?: "" }
+                                .ifEmpty { r.carouselItems.firstOrNull { !it.thumbnail.isNullOrEmpty() }?.thumbnail ?: "" }
+                                .ifEmpty {
+                                    r.qualities.firstOrNull {
+                                        it.label.contains("Thumbnail", true) || it.label.contains("Cover", true) ||
+                                        it.label.contains("Photo", true) || it.label.contains("Image", true)
+                                    }?.url ?: ""
+                                }
                             
                             val defaultAudioToPlay = if (!r.previewAudioUrl.isNullOrEmpty()) r.previewAudioUrl else {
                                 r.qualities.firstOrNull { q -> q.label.contains("MP3", true) || q.label.contains("Audio", true) }?.url
@@ -2002,11 +2376,12 @@ fun HomeScreen(
                                         modifier = Modifier.fillMaxWidth().aspectRatio(16f/9f).clip(RoundedCornerShape(12.dp)).background(if (isDarkMode) Color.DarkGray.copy(0.5f) else Color.LightGray.copy(0.5f)),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(Icons.Filled.Image, contentDescription = null, tint = subTextColor, modifier = Modifier.size(48.dp))
-                                        AsyncImage(
-                                            model = coil.request.ImageRequest.Builder(context).data(finalThumbnail).build(),
+                                        AuraThumbnailImage(
+                                            url = finalThumbnail,
                                             contentDescription = "Thumbnail",
                                             contentScale = ContentScale.Crop,
+                                            placeholderIcon = Icons.Filled.Image,
+                                            placeholderTint = subTextColor,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                         if (r.isSpotify || r.mediaType == "audio") {
@@ -2154,10 +2529,12 @@ fun HomeScreen(
                                             Column {
                                                 Box(modifier = Modifier.fillMaxWidth().aspectRatio(1f).background(Color.Black)) {
                                                     val thumbUrl = if (!item.thumbnail.isNullOrEmpty()) item.thumbnail else item.url
-                                                    AsyncImage(
-                                                        model = coil.request.ImageRequest.Builder(context).data(thumbUrl).build(),
-                                                        contentDescription = null,
+                                                    AuraThumbnailImage(
+                                                        url = thumbUrl,
+                                                        contentDescription = "Carousel thumbnail",
                                                         contentScale = ContentScale.Crop,
+                                                        placeholderIcon = Icons.Filled.Image,
+                                                        placeholderTint = subTextColor,
                                                         modifier = Modifier.fillMaxSize()
                                                     )
                                                     if (item.type == "video") {
@@ -2202,6 +2579,46 @@ fun HomeScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 r.qualities.forEach { q ->
                                     val isZip = q.label.contains("zip", true)
+                                    val qInteractionSource = remember(q.url, q.label) { MutableInteractionSource() }
+                                    val isQPressed by qInteractionSource.collectIsPressedAsState()
+                                    val qFillColor = if (isZip) Color(0xFF15803D) else downloadFillColor
+                                    val qFillFraction by animateFloatAsState(
+                                        targetValue = if (isQPressed) 1f else 0f,
+                                        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                                        label = "quality_btn_fill"
+                                    )
+                                    val qShadow by animateDpAsState(
+                                        targetValue = if (isQPressed) 10.dp else 0.dp,
+                                        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                                        label = "quality_btn_shadow"
+                                    )
+                                    val qContentTint by animateColorAsState(
+                                        targetValue = when {
+                                            isQPressed && isLightBrandFill && !isZip -> Color.Black
+                                            isQPressed || isZip -> Color.White
+                                            else -> textColor
+                                        },
+                                        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                                        label = "quality_btn_content"
+                                    )
+                                    val qSubTint by animateColorAsState(
+                                        targetValue = when {
+                                            isQPressed && isLightBrandFill && !isZip -> Color.Black.copy(alpha = 0.75f)
+                                            isQPressed || isZip -> Color.White.copy(alpha = 0.85f)
+                                            else -> subTextColor
+                                        },
+                                        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                                        label = "quality_btn_sub"
+                                    )
+                                    val qIconTint by animateColorAsState(
+                                        targetValue = when {
+                                            isQPressed && isLightBrandFill && !isZip -> Color.Black
+                                            isQPressed || isZip -> Color.White
+                                            else -> selectedPlatform.brandColor
+                                        },
+                                        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                                        label = "quality_btn_icon"
+                                    )
                                     Button(
                                         onClick = {
                                             val action = {
@@ -2220,32 +2637,62 @@ fun HomeScreen(
                                                 action()
                                             }
                                         },
-                                        modifier = Modifier.fillMaxWidth().height(48.dp).neumorphic(isLightMode = !isDarkMode, cornerRadius = 12.dp, elevation = 4.dp),
+                                        interactionSource = qInteractionSource,
+                                        contentPadding = PaddingValues(0.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .shadow(
+                                                elevation = qShadow,
+                                                shape = RoundedCornerShape(12.dp),
+                                                ambientColor = qFillColor,
+                                                spotColor = qFillColor
+                                            )
+                                            .neumorphic(isLightMode = !isDarkMode, cornerRadius = 12.dp, elevation = 4.dp)
+                                            .clip(RoundedCornerShape(12.dp)),
                                         shape = RoundedCornerShape(12.dp),
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = if (isZip) Color(0xFF1DB954) else if (isDarkMode) Color.White.copy(0.1f) else Color.White,
-                                            contentColor = if (isZip) Color.White else textColor
+                                            contentColor = qContentTint
                                         ),
-                                        border = if (isZip) null else androidx.compose.foundation.BorderStroke(1.dp, glassBorder)
+                                        border = if (isZip) null else androidx.compose.foundation.BorderStroke(1.dp, if (isQPressed) qFillColor else glassBorder)
                                     ) {
-                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                val iconVector = when {
-                                                    isZip -> Icons.Filled.FolderZip
-                                                    q.label.contains("Audio", true) || q.label.contains("mp3", true) -> Icons.Filled.Audiotrack
-                                                    q.label.contains("Thumbnail", true) || q.label.contains("jpg", true) -> Icons.Filled.Image
-                                                    else -> Icons.Filled.VideoFile
-                                                }
-                                                Icon(iconVector, null, modifier = Modifier.size(18.dp), tint = if (isZip) Color.White else selectedPlatform.brandColor)
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Text(q.label, fontWeight = FontWeight.Bold)
+                                        Box(modifier = Modifier.fillMaxSize()) {
+                                            if (qFillFraction > 0f) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .fillMaxHeight(qFillFraction)
+                                                        .align(Alignment.BottomCenter)
+                                                        .background(qFillColor)
+                                                )
                                             }
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                if (q.size != null) {
-                                                    Text(q.size, color = if (isZip) Color.White.copy(0.8f) else subTextColor, style = MaterialTheme.typography.bodySmall)
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .padding(horizontal = 16.dp)
+                                                    .zIndex(1f),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    val iconVector = when {
+                                                        isZip -> Icons.Filled.FolderZip
+                                                        q.label.contains("Audio", true) || q.label.contains("mp3", true) -> Icons.Filled.Audiotrack
+                                                        q.label.contains("Thumbnail", true) || q.label.contains("jpg", true) -> Icons.Filled.Image
+                                                        else -> Icons.Filled.VideoFile
+                                                    }
+                                                    Icon(iconVector, null, modifier = Modifier.size(18.dp), tint = qIconTint)
                                                     Spacer(modifier = Modifier.width(8.dp))
+                                                    Text(q.label, fontWeight = FontWeight.Bold, color = qContentTint)
                                                 }
-                                                Icon(Icons.Filled.Download, "Download", modifier = Modifier.size(16.dp), tint = if (isZip) Color.White else subTextColor)
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    if (q.size != null) {
+                                                        Text(q.size, color = qSubTint, style = MaterialTheme.typography.bodySmall)
+                                                        Spacer(modifier = Modifier.width(8.dp))
+                                                    }
+                                                    Icon(Icons.Filled.Download, "Download", modifier = Modifier.size(16.dp), tint = qSubTint)
+                                                }
                                             }
                                         }
                                     }
@@ -2339,10 +2786,12 @@ fun HomeScreen(
                                 Box(modifier = Modifier.size(60.dp).clip(RoundedCornerShape(8.dp)).background(glassBorder)) {
                                     val thumb = item.optString("thumbnailUrl")
                                     if (thumb.isNotEmpty()) {
-                                        AsyncImage(
-                                            model = coil.request.ImageRequest.Builder(context).data(thumb).build(),
+                                        AuraThumbnailImage(
+                                            url = thumb,
                                             contentDescription = "Thumbnail",
                                             contentScale = ContentScale.Crop,
+                                            placeholderIcon = Icons.Filled.VideoFile,
+                                            placeholderTint = subTextColor,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     } else {
@@ -2672,6 +3121,21 @@ fun SkeletonLoader(
                 .background(if (isLight) Color(0xFFF5F5F5) else Color.White.copy(alpha = 0.05f))
                 .border(1.dp, if (isLight) Color(0xFFE5E5E5) else Color.White.copy(alpha = 0.1f), RoundedCornerShape(24.dp))
         ) {
+            if (!previewThumbnailUrl.isNullOrEmpty()) {
+                AuraThumbnailImage(
+                    url = previewThumbnailUrl,
+                    contentDescription = "Preview Thumbnail",
+                    contentScale = ContentScale.Crop,
+                    placeholderIcon = null,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.35f))
+                )
+            }
+
             // Moving Shimmer Effect
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val width = size.width
@@ -2695,8 +3159,8 @@ fun SkeletonLoader(
                 contentAlignment = Alignment.Center
             ) {
                 CircularProgressIndicator(
-                    color = if (isLight) Color(0xFFA3A3A3) else Color.White,
-                    trackColor = if (isLight) Color(0xFFE5E5E5) else Color.White.copy(alpha = 0.2f),
+                    color = if (isLight && previewThumbnailUrl.isNullOrEmpty()) Color(0xFFA3A3A3) else Color.White,
+                    trackColor = if (isLight && previewThumbnailUrl.isNullOrEmpty()) Color(0xFFE5E5E5) else Color.White.copy(alpha = 0.2f),
                     modifier = Modifier.size(48.dp),
                     strokeWidth = 4.dp
                 )
@@ -2998,10 +3462,12 @@ fun SpotifyMusicPlayer(
                         contentAlignment = Alignment.Center
                     ) {
                         if (thumbnailUrl.isNotEmpty()) {
-                            AsyncImage(
-                                model = coil.request.ImageRequest.Builder(context).data(thumbnailUrl).build(),
+                            AuraThumbnailImage(
+                                url = thumbnailUrl,
                                 contentDescription = "Album Cover",
                                 contentScale = ContentScale.Crop,
+                                placeholderIcon = Icons.Filled.MusicNote,
+                                placeholderTint = textMuted,
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
@@ -3233,10 +3699,12 @@ fun SpotifyMusicPlayer(
                     contentAlignment = Alignment.Center
                 ) {
                     if (thumbnailUrl.isNotEmpty()) {
-                        AsyncImage(
-                            model = coil.request.ImageRequest.Builder(context).data(thumbnailUrl).build(),
+                        AuraThumbnailImage(
+                            url = thumbnailUrl,
                             contentDescription = "Album Cover",
                             contentScale = ContentScale.Crop,
+                            placeholderIcon = Icons.Filled.MusicNote,
+                            placeholderTint = textMuted,
                             modifier = Modifier.fillMaxSize()
                         )
                     } else {

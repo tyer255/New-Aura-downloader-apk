@@ -461,15 +461,25 @@ class MusicPlaybackService : Service() {
             if (state.thumbnailUrl.isNotEmpty()) {
                 try {
                     val loader = coil.Coil.imageLoader(this@MusicPlaybackService)
-                    val req = ImageRequest.Builder(this@MusicPlaybackService)
-                        .data(state.thumbnailUrl)
-                        .size(256)
-                        .allowHardware(false)
-                        .bitmapConfig(Bitmap.Config.ARGB_8888)
-                        .build()
-                    val result = loader.execute(req)
-                    if (result is SuccessResult) {
-                        bitmap = (result.drawable as? BitmapDrawable)?.bitmap
+                    val normalizedThumb = normalizeMediaUrl(state.thumbnailUrl)
+                    val candidates = mutableListOf(normalizedThumb)
+                    if (normalizedThumb.startsWith("https://", ignoreCase = true) &&
+                        !normalizedThumb.startsWith(ApiSecurity.getBaseUrl(), ignoreCase = true) &&
+                        !normalizedThumb.contains("/api/proxy-download", ignoreCase = true)
+                    ) {
+                        candidates.add(buildProxyThumbnailUrl(normalizedThumb))
+                    }
+                    for (candidate in candidates) {
+                        val req = buildThumbnailRequest(this@MusicPlaybackService, candidate)
+                            .newBuilder()
+                            .size(256)
+                            .bitmapConfig(Bitmap.Config.ARGB_8888)
+                            .build()
+                        val result = loader.execute(req)
+                        if (result is SuccessResult) {
+                            bitmap = (result.drawable as? BitmapDrawable)?.bitmap
+                            if (bitmap != null) break
+                        }
                     }
                 } catch (_: Exception) {}
             }
