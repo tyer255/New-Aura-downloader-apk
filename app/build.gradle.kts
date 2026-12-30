@@ -42,6 +42,21 @@ android {
     versionCode = currentVersionCode
     versionName = currentVersionName
 
+    val ciGithubRepo = ((project.findProperty("githubRepo") as? String)
+      ?: System.getenv("GITHUB_REPOSITORY"))
+      ?.trim()
+      ?.takeIf { it.isNotEmpty() }
+      ?: "tyer255/New-Aura-downloader-apk"
+    val safeGithubRepo = ciGithubRepo.replace("\\", "\\\\").replace("\"", "\\\"")
+    val ciBuildNumber = ((project.findProperty("githubBuildNumber") as? String)
+      ?: System.getenv("GITHUB_RUN_NUMBER"))?.toIntOrNull() ?: 0
+    val ciBuildAttempt = ((project.findProperty("githubBuildAttempt") as? String)
+      ?: System.getenv("GITHUB_RUN_ATTEMPT"))?.toIntOrNull() ?: 0
+
+    buildConfigField("String", "GITHUB_REPO", "\"$safeGithubRepo\"")
+    buildConfigField("int", "GITHUB_BUILD_NUMBER", ciBuildNumber.toString())
+    buildConfigField("int", "GITHUB_BUILD_ATTEMPT", ciBuildAttempt.toString())
+
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 

@@ -1,4 +1,5 @@
 package com.auradownloader.app
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
@@ -409,6 +410,7 @@ sealed class Screen(val route: String, val label: String, val icon: ImageVector)
     object CookiePolicy : Screen("cookie_policy", "Cookie Policy", Icons.Filled.Cookie)
     object FAQ : Screen("faq", "FAQ", Icons.Filled.QuestionAnswer)
     object ContactUs : Screen("contact_us", "Contact Us", Icons.Filled.Email)
+    object AppUpdates : Screen("app_updates", "App Updates", Icons.Filled.SystemUpdate)
 }
 
 val okHttpClient = OkHttpClient.Builder()
@@ -1744,6 +1746,7 @@ fun MainScreen(
                 composable(Screen.CookiePolicy.route) { CookiePolicyScreen(isDarkMode, { navController.popBackStack() }) }
                 composable(Screen.FAQ.route) { FAQScreen(isDarkMode, { navController.popBackStack() }) }
                 composable(Screen.ContactUs.route) { ContactUsScreen(isDarkMode, { navController.popBackStack() }) }
+                composable(Screen.AppUpdates.route) { AppUpdatesScreen(isDarkMode = isDarkMode, onBack = { navController.popBackStack() }) }
             }
         }
     }
@@ -3190,6 +3193,17 @@ fun SettingsScreen(isDarkMode: Boolean, onToggleDarkMode: (Offset?) -> Unit, onN
                         onNavigate(Screen.About.route)
                     }
                     HorizontalDivider(color = glassBorder)
+                    SettingItem(
+                        isDarkMode = isDarkMode,
+                        icon = Icons.Filled.SystemUpdate,
+                        title = androidx.compose.ui.res.stringResource(R.string.settings_updates_title),
+                        subtitle = getInstalledCiBuildTag()?.let { "Build #${it.runNumber} • ${androidx.compose.ui.res.stringResource(R.string.settings_updates_subtitle)}" }
+                            ?: androidx.compose.ui.res.stringResource(R.string.settings_updates_subtitle),
+                        modifier = Modifier.testTag("settings_app_updates_item")
+                    ) {
+                        onNavigate(Screen.AppUpdates.route)
+                    }
+                    HorizontalDivider(color = glassBorder)
                     SettingItem(isDarkMode, Icons.Filled.Policy, "Privacy Policy", "Read our privacy policy") {
                         onNavigate(Screen.PrivacyPolicy.route)
                     }
@@ -3239,11 +3253,18 @@ fun SettingsScreen(isDarkMode: Boolean, onToggleDarkMode: (Offset?) -> Unit, onN
 }
 
 @Composable
-fun SettingItem(isDarkMode: Boolean, icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit = {}) {
+fun SettingItem(
+    isDarkMode: Boolean,
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit = {}
+) {
     val textColor = if (isDarkMode) Color.White else Color(0xFF0F172A)
     val subTextColor = if (isDarkMode) Color.White.copy(alpha = 0.65f) else Color(0xFF475569)
 
-    Row(modifier = Modifier.fillMaxWidth().clickable { onClick() }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier = modifier.fillMaxWidth().clickable { onClick() }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, contentDescription = null, tint = subTextColor)
         Spacer(modifier = Modifier.width(16.dp))
         Column {
