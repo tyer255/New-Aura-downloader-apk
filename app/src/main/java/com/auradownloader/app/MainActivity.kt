@@ -182,6 +182,7 @@ import android.content.IntentFilter
 import com.airbnb.lottie.compose.*
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 
@@ -360,6 +361,7 @@ fun AuraThumbnailImage(
         if (currentUrl != null && !failedAll) {
             AsyncImage(
                 model = remember(currentUrl) { buildThumbnailRequest(context, currentUrl) },
+                imageLoader = remember(context) { getAuraImageLoader(context) },
                 contentDescription = contentDescription,
                 contentScale = contentScale,
                 onSuccess = { loaded = true },
@@ -1451,66 +1453,89 @@ fun Platform3DIcon(
 
     val brandColor = platform.brandColor
 
-    val backgroundBrush = if (isDarkMode) {
-        Brush.linearGradient(
-            colors = listOf(
-                brandColor.copy(alpha = 0.35f),
-                brandColor.copy(alpha = 0.15f),
-                brandColor.copy(alpha = 0.25f)
+    val backgroundBrush = remember(platform, isDarkMode) {
+        if (isDarkMode) {
+            Brush.linearGradient(
+                colors = listOf(
+                    brandColor.copy(alpha = 0.35f),
+                    brandColor.copy(alpha = 0.15f),
+                    brandColor.copy(alpha = 0.25f)
+                )
             )
-        )
-    } else {
-        when (platform) {
-            Platform.YOUTUBE -> Brush.linearGradient(
-                colors = listOf(Color(0xFFFF0000), Color(0xFFE60000), Color(0xFFCC0000))
+        } else {
+            when (platform) {
+                Platform.YOUTUBE -> Brush.linearGradient(
+                    colors = listOf(Color(0xFFFF0000), Color(0xFFE60000), Color(0xFFCC0000))
+                )
+                Platform.INSTAGRAM -> Brush.linearGradient(
+                    colors = listOf(Color(0xFF833AB4), Color(0xFFFD1D1D), Color(0xFFFCB045))
+                )
+                Platform.SPOTIFY -> Brush.linearGradient(
+                    colors = listOf(Color(0xFF1ED760), Color(0xFF1DB954), Color(0xFF15883E))
+                )
+                Platform.SNAPCHAT -> Brush.linearGradient(
+                    colors = listOf(Color(0xFFFFFC00), Color(0xFFFFEB3B), Color(0xFFFFD600))
+                )
+                Platform.THREADS -> Brush.linearGradient(
+                    colors = listOf(Color(0xFF262626), Color(0xFF101010), Color(0xFF000000))
+                )
+                Platform.PINTEREST -> Brush.linearGradient(
+                    colors = listOf(Color(0xFFE60023), Color(0xFFBD081C), Color(0xFF8C0615))
+                )
+                Platform.X -> Brush.linearGradient(
+                    colors = listOf(Color(0xFF262626), Color(0xFF101010), Color(0xFF000000))
+                )
+                Platform.LINKEDIN -> Brush.linearGradient(
+                    colors = listOf(Color(0xFF0A66C2), Color(0xFF0077B5), Color(0xFF004182))
+                )
+                Platform.TIKTOK -> Brush.linearGradient(
+                    colors = listOf(Color(0xFF262626), Color(0xFF101010), Color(0xFF000000))
+                )
+                Platform.FACEBOOK -> Brush.linearGradient(
+                    colors = listOf(Color(0xFF1877F2), Color(0xFF0D65D9), Color(0xFF08489E))
+                )
+                Platform.REDDIT -> Brush.linearGradient(
+                    colors = listOf(Color(0xFFFF4500), Color(0xFFFF5722), Color(0xFFD83A00))
+                )
+            }
+        }
+    }
+
+    val borderBrush = remember(platform, isDarkMode) {
+        if (isDarkMode) {
+            Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.65f),
+                    brandColor.copy(alpha = 0.40f),
+                    Color.White.copy(alpha = 0.15f)
+                )
             )
-            Platform.INSTAGRAM -> Brush.linearGradient(
-                colors = listOf(Color(0xFF833AB4), Color(0xFFFD1D1D), Color(0xFFFCB045))
-            )
-            Platform.SPOTIFY -> Brush.linearGradient(
-                colors = listOf(Color(0xFF1ED760), Color(0xFF1DB954), Color(0xFF15883E))
-            )
-            Platform.SNAPCHAT -> Brush.linearGradient(
-                colors = listOf(Color(0xFFFFFC00), Color(0xFFFFEB3B), Color(0xFFFFD600))
-            )
-            Platform.THREADS -> Brush.linearGradient(
-                colors = listOf(Color(0xFF262626), Color(0xFF101010), Color(0xFF000000))
-            )
-            Platform.PINTEREST -> Brush.linearGradient(
-                colors = listOf(Color(0xFFE60023), Color(0xFFBD081C), Color(0xFF8C0615))
-            )
-            Platform.X -> Brush.linearGradient(
-                colors = listOf(Color(0xFF262626), Color(0xFF101010), Color(0xFF000000))
-            )
-            Platform.LINKEDIN -> Brush.linearGradient(
-                colors = listOf(Color(0xFF0A66C2), Color(0xFF0077B5), Color(0xFF004182))
-            )
-            Platform.TIKTOK -> Brush.linearGradient(
-                colors = listOf(Color(0xFF262626), Color(0xFF101010), Color(0xFF000000))
-            )
-            Platform.FACEBOOK -> Brush.linearGradient(
-                colors = listOf(Color(0xFF1877F2), Color(0xFF0D65D9), Color(0xFF08489E))
-            )
-            Platform.REDDIT -> Brush.linearGradient(
-                colors = listOf(Color(0xFFFF4500), Color(0xFFFF5722), Color(0xFFD83A00))
+        } else {
+            Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.85f),
+                    Color.White.copy(alpha = 0.35f),
+                    Color.Black.copy(alpha = 0.15f)
+                )
             )
         }
     }
 
-    val borderBrush = if (isDarkMode) {
+    val reflectionBrush = remember(isDarkMode) {
         Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.65f),
-                brandColor.copy(alpha = 0.40f),
-                Color.White.copy(alpha = 0.15f)
+                Color.White.copy(alpha = if (isDarkMode) 0.35f else 0.30f),
+                Color.White.copy(alpha = if (isDarkMode) 0.08f else 0.05f),
+                Color.Transparent
             )
         )
-    } else {
-        Brush.verticalGradient(
+    }
+
+    val radialGlowBrush = remember(platform, isDarkMode) {
+        Brush.radialGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.85f),
-                Color.White.copy(alpha = 0.35f),
-                Color.Black.copy(alpha = 0.15f)
+                (if (isDarkMode) brandColor else Color.White).copy(alpha = 0.2f),
+                Color.Transparent
             )
         )
     }
@@ -1521,7 +1546,7 @@ fun Platform3DIcon(
     Box(
         modifier = modifier
             .shadow(
-                elevation = 6.dp,
+                elevation = 5.dp,
                 shape = shape,
                 ambientColor = shadowAmbient,
                 spotColor = shadowSpot
@@ -1541,29 +1566,14 @@ fun Platform3DIcon(
                 .fillMaxWidth()
                 .fillMaxHeight(0.5f)
                 .align(Alignment.TopCenter)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = if (isDarkMode) 0.35f else 0.30f),
-                            Color.White.copy(alpha = if (isDarkMode) 0.08f else 0.05f),
-                            Color.Transparent
-                        )
-                    )
-                )
+                .background(reflectionBrush)
         )
 
         // Inner Radial Ambient Glow
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            (if (isDarkMode) brandColor else Color.White).copy(alpha = 0.2f),
-                            Color.Transparent
-                        )
-                    )
-                )
+                .background(radialGlowBrush)
         )
 
         // Center Emblem with 3D shadow and specular rim
@@ -1639,8 +1649,13 @@ fun MainScreen(
         val h = rootView.height
         if (w > 0 && h > 0) {
             val captured = try {
-                val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+                // Capture at 0.5x RGB_565 (8x less memory & CPU bandwidth) for instant zero-hitch reveal start
+                val scale = 0.5f
+                val bmpW = (w * scale).toInt().coerceAtLeast(1)
+                val bmpH = (h * scale).toInt().coerceAtLeast(1)
+                val bmp = android.graphics.Bitmap.createBitmap(bmpW, bmpH, android.graphics.Bitmap.Config.RGB_565)
                 val canvas = android.graphics.Canvas(bmp)
+                canvas.scale(scale, scale)
                 rootView.draw(canvas)
                 bmp.asImageBitmap()
             } catch (_: Throwable) {
@@ -1655,7 +1670,7 @@ fun MainScreen(
                     revealProgress.snapTo(0f)
                     revealProgress.animateTo(
                         targetValue = 1f,
-                        animationSpec = tween(durationMillis = 800, easing = FastOutSlowInEasing)
+                        animationSpec = tween(durationMillis = 680, easing = FastOutSlowInEasing)
                     )
                     revealBitmap = null
                 }
@@ -1854,8 +1869,9 @@ fun MainScreen(
         )
     }
 
-    // Circular theme reveal overlay matching Din Raat Toggle (800ms ease-in-out from button center)
+    // Circular theme reveal overlay matching Din Raat Toggle (reuses Path — zero GC churn per frame)
     val activeRevealBitmap = revealBitmap
+    val revealClipPath = remember { androidx.compose.ui.graphics.Path() }
     if (activeRevealBitmap != null) {
         Canvas(
             modifier = Modifier
@@ -1869,21 +1885,20 @@ fun MainScreen(
                 kotlin.math.max(cy, size.height - cy)
             )
             val radius = revealProgress.value * maxRadius
-            val inverseCirclePath = androidx.compose.ui.graphics.Path().apply {
-                fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
-                addRect(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height))
-                if (radius > 0f) {
-                    addOval(
-                        androidx.compose.ui.geometry.Rect(
-                            left = cx - radius,
-                            top = cy - radius,
-                            right = cx + radius,
-                            bottom = cy + radius
-                        )
+            revealClipPath.rewind()
+            revealClipPath.fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
+            revealClipPath.addRect(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height))
+            if (radius > 0f) {
+                revealClipPath.addOval(
+                    androidx.compose.ui.geometry.Rect(
+                        left = cx - radius,
+                        top = cy - radius,
+                        right = cx + radius,
+                        bottom = cy + radius
                     )
-                }
+                )
             }
-            clipPath(inverseCirclePath) {
+            clipPath(revealClipPath) {
                 drawImage(
                     image = activeRevealBitmap,
                     dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt(), size.height.toInt())
@@ -2090,17 +2105,6 @@ fun HomeScreen(
     val glassBg = if (isDarkMode) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.85f)
     val glassBorder = if (isDarkMode) Color.White.copy(alpha = 0.12f) else Color(0xFFE2E8F0)
 
-    val infiniteTransition = rememberInfiniteTransition(label = "flow")
-    val flowX by infiniteTransition.animateFloat(
-        initialValue = -1f,
-        targetValue = 2f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1500, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "flow_x"
-    )
-
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -2141,7 +2145,7 @@ fun HomeScreen(
                             Icon(Icons.Filled.Notifications, "Notifications", tint = textColor, modifier = Modifier.size(20.dp))
                         }
                     }
-                    var themeBtnCenter by remember { mutableStateOf<Offset?>(null) }
+                    val themeBtnCenterHolder = remember { arrayOfNulls<Offset>(1) }
                     val themeInteraction = remember { MutableInteractionSource() }
                     val isThemePressed by themeInteraction.collectIsPressedAsState()
                     val themeScale by animateFloatAsState(
@@ -2150,12 +2154,12 @@ fun HomeScreen(
                         label = "theme_btn_scale"
                     )
                     IconButton(
-                        onClick = { onToggleDarkMode(themeBtnCenter) },
+                        onClick = { onToggleDarkMode(themeBtnCenterHolder[0]) },
                         interactionSource = themeInteraction,
                         modifier = Modifier
                             .onGloballyPositioned { coords ->
                                 val pos = coords.positionInRoot()
-                                themeBtnCenter = Offset(
+                                themeBtnCenterHolder[0] = Offset(
                                     pos.x + coords.size.width / 2f,
                                     pos.y + coords.size.height / 2f
                                 )
@@ -2515,12 +2519,16 @@ fun HomeScreen(
                                 selectedPlaylistTrack?.resolveUrl ?: selectedPlaylistTrack?.directAudioUrl ?: defaultAudioToPlay
                             } else null
                             val previewVideoCandidate = remember(r) { findPreviewVideoCandidate(r) }
+                            val previewImageCandidate = remember(r, finalThumbnail) { findPreviewImageCandidate(r, finalThumbnail) }
+                            var fullscreenViewerState by remember(r) { mutableStateOf<Pair<List<PreviewImageItem>, Int>?>(null) }
                             val typeLabel = when {
                                 r.isSpotify && r.isPlaylist -> "Playlist"
                                 r.isSpotify -> "Spotify"
                                 r.mediaType.equals("audio", true) -> "Audio"
                                 r.carouselItems.isNotEmpty() -> "Carousel"
                                 previewVideoCandidate != null -> "Video"
+                                previewImageCandidate?.isGif == true -> "GIF"
+                                previewImageCandidate != null -> "Photo"
                                 else -> "Media"
                             }
                             val typeIcon = when {
@@ -2574,6 +2582,16 @@ fun HomeScreen(
                                         },
                                         isDarkMode = isDarkMode,
                                         subTextColor = subTextColor
+                                    )
+                                    Spacer(modifier = Modifier.height(14.dp))
+                                } else if (previewImageCandidate != null && !r.isSpotify && r.mediaType != "audio") {
+                                    InlineMediaPreviewCard(
+                                        item = previewImageCandidate,
+                                        isDarkMode = isDarkMode,
+                                        subTextColor = subTextColor,
+                                        onExpand = {
+                                            fullscreenViewerState = listOf(previewImageCandidate) to 0
+                                        }
                                     )
                                     Spacer(modifier = Modifier.height(14.dp))
                                 } else if (finalThumbnail.isNotEmpty()) {
@@ -2740,22 +2758,49 @@ fun HomeScreen(
                             if (r.carouselItems.isNotEmpty()) {
                                 Text("Carousel Media (${r.carouselItems.size} items)", fontWeight = FontWeight.Bold, color = textColor, style = MaterialTheme.typography.titleSmall)
                                 Spacer(modifier = Modifier.height(8.dp))
+                                val carouselImageViewerItems = remember(r.carouselItems) {
+                                    r.carouselItems
+                                        .filter { it.type != "video" && (it.url.isNotBlank() || !it.thumbnail.isNullOrBlank()) }
+                                        .map { ci ->
+                                            val displayUrl = if (isAnimatedGifMedia(ci.url)) ci.url
+                                            else ci.url.ifBlank { ci.thumbnail.orEmpty() }
+                                            PreviewImageItem(
+                                                url = displayUrl,
+                                                fallbackUrl = ci.thumbnail.orEmpty(),
+                                                isGif = isAnimatedGifMedia(ci.url)
+                                            )
+                                        }
+                                }
                                 androidx.compose.foundation.lazy.LazyRow(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     contentPadding = PaddingValues(bottom = 8.dp)
                                 ) {
                                     items(r.carouselItems.size) { index ->
                                         val item = r.carouselItems[index]
+                                        val isItemGif = item.type != "video" && isAnimatedGifMedia(item.url)
+                                        val displayUrl = when {
+                                            isItemGif -> item.url
+                                            !item.thumbnail.isNullOrEmpty() -> item.thumbnail
+                                            else -> item.url
+                                        }
+                                        val viewerIndex = carouselImageViewerItems.indexOfFirst { it.url == item.url || it.url == displayUrl }
                                         Card(
                                             shape = RoundedCornerShape(12.dp),
                                             modifier = Modifier.width(140.dp)
                                         ) {
                                             Column {
-                                                Box(modifier = Modifier.fillMaxWidth().aspectRatio(1f).background(Color.Black)) {
-                                                    val thumbUrl = if (!item.thumbnail.isNullOrEmpty()) item.thumbnail else item.url
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .aspectRatio(1f)
+                                                        .background(Color.Black)
+                                                        .clickable(enabled = item.type != "video" && viewerIndex >= 0) {
+                                                            fullscreenViewerState = carouselImageViewerItems to viewerIndex
+                                                        }
+                                                ) {
                                                     AuraThumbnailImage(
-                                                        url = thumbUrl,
-                                                        contentDescription = "Carousel thumbnail",
+                                                        url = displayUrl,
+                                                        contentDescription = if (isItemGif) "Animated GIF thumbnail" else "Carousel thumbnail",
                                                         contentScale = ContentScale.Crop,
                                                         placeholderIcon = Icons.Filled.Image,
                                                         placeholderTint = subTextColor,
@@ -2764,6 +2809,16 @@ fun HomeScreen(
                                                     if (item.type == "video") {
                                                         Box(modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).background(Color.Black.copy(0.6f), RoundedCornerShape(4.dp)).padding(4.dp)) {
                                                             Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                                        }
+                                                    } else if (isItemGif) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .align(Alignment.TopStart)
+                                                                .padding(6.dp)
+                                                                .background(Color.Black.copy(0.68f), RoundedCornerShape(8.dp))
+                                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        ) {
+                                                            Text("GIF", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
                                                         }
                                                     }
                                                 }
@@ -2791,6 +2846,14 @@ fun HomeScreen(
                                     }
                                 }
                                 Spacer(modifier = Modifier.height(16.dp))
+                            }
+
+                            fullscreenViewerState?.let { (viewerItems, startIdx) ->
+                                FullscreenImageViewerDialog(
+                                    items = viewerItems,
+                                    initialIndex = startIdx,
+                                    onDismiss = { fullscreenViewerState = null }
+                                )
                             }
 
                             if (r.qualities.isNotEmpty()) {
@@ -2835,41 +2898,24 @@ fun HomeScreen(
                                     val qFillColor = if (isZip) Color(0xFF15803D) else downloadFillColor
                                     val qFillFraction by animateFloatAsState(
                                         targetValue = if (isQPressed) 1f else 0f,
-                                        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
                                         label = "quality_btn_fill"
                                     )
-                                    val qShadow by animateDpAsState(
-                                        targetValue = if (isQPressed) 10.dp else 0.dp,
-                                        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-                                        label = "quality_btn_shadow"
-                                    )
-                                    val qContentTint by animateColorAsState(
-                                        targetValue = when {
-                                            isQPressed && isLightBrandFill && !isZip -> Color.Black
-                                            isQPressed || isZip -> Color.White
-                                            else -> textColor
-                                        },
-                                        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-                                        label = "quality_btn_content"
-                                    )
-                                    val qSubTint by animateColorAsState(
-                                        targetValue = when {
-                                            isQPressed && isLightBrandFill && !isZip -> Color.Black.copy(alpha = 0.75f)
-                                            isQPressed || isZip -> Color.White.copy(alpha = 0.85f)
-                                            else -> subTextColor
-                                        },
-                                        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-                                        label = "quality_btn_sub"
-                                    )
-                                    val qIconTint by animateColorAsState(
-                                        targetValue = when {
-                                            isQPressed && isLightBrandFill && !isZip -> Color.Black
-                                            isQPressed || isZip -> Color.White
-                                            else -> selectedPlatform.brandColor
-                                        },
-                                        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-                                        label = "quality_btn_icon"
-                                    )
+                                    val qContentTint = when {
+                                        isQPressed && isLightBrandFill && !isZip -> Color.Black
+                                        isQPressed || isZip -> Color.White
+                                        else -> textColor
+                                    }
+                                    val qSubTint = when {
+                                        isQPressed && isLightBrandFill && !isZip -> Color.Black.copy(alpha = 0.75f)
+                                        isQPressed || isZip -> Color.White.copy(alpha = 0.85f)
+                                        else -> subTextColor
+                                    }
+                                    val qIconTint = when {
+                                        isQPressed && isLightBrandFill && !isZip -> Color.Black
+                                        isQPressed || isZip -> Color.White
+                                        else -> selectedPlatform.brandColor
+                                    }
                                     Button(
                                         onClick = {
                                             val action = {
@@ -2893,13 +2939,11 @@ fun HomeScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(48.dp)
-                                            .shadow(
-                                                elevation = qShadow,
-                                                shape = RoundedCornerShape(12.dp),
-                                                ambientColor = qFillColor,
-                                                spotColor = qFillColor
-                                            )
-                                            .neumorphic(isLightMode = !isDarkMode, cornerRadius = 12.dp, elevation = 4.dp)
+                                            .graphicsLayer {
+                                                val s = if (isQPressed) 0.985f else 1f
+                                                scaleX = s
+                                                scaleY = s
+                                            }
                                             .clip(RoundedCornerShape(12.dp)),
                                         shape = RoundedCornerShape(12.dp),
                                         colors = ButtonDefaults.buttonColors(
@@ -2908,16 +2952,20 @@ fun HomeScreen(
                                         ),
                                         border = if (isZip) null else androidx.compose.foundation.BorderStroke(1.dp, if (isQPressed) qFillColor else glassBorder)
                                     ) {
-                                        Box(modifier = Modifier.fillMaxSize()) {
-                                            if (qFillFraction > 0f) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .fillMaxHeight(qFillFraction)
-                                                        .align(Alignment.BottomCenter)
-                                                        .background(qFillColor)
-                                                )
-                                            }
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .drawBehind {
+                                                    if (qFillFraction > 0.001f) {
+                                                        val fillH = size.height * qFillFraction
+                                                        drawRect(
+                                                            color = qFillColor,
+                                                            topLeft = Offset(0f, size.height - fillH),
+                                                            size = androidx.compose.ui.geometry.Size(size.width, fillH)
+                                                        )
+                                                    }
+                                                }
+                                        ) {
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxSize()
@@ -3224,7 +3272,7 @@ fun SettingsScreen(isDarkMode: Boolean, onToggleDarkMode: (Offset?) -> Unit, onN
     val subTextColor = if (isDarkMode) Color.White.copy(alpha = 0.65f) else Color(0xFF475569)
     val glassBg = if (isDarkMode) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.85f)
     val glassBorder = if (isDarkMode) Color.White.copy(alpha = 0.12f) else Color(0xFFE2E8F0)
-    var settingsToggleCenter by remember { mutableStateOf<Offset?>(null) }
+    val settingsToggleCenterHolder = remember { arrayOfNulls<Offset>(1) }
 
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -3235,7 +3283,7 @@ fun SettingsScreen(isDarkMode: Boolean, onToggleDarkMode: (Offset?) -> Unit, onN
 
             Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = glassBg), shape = RoundedCornerShape(20.dp), border = androidx.compose.foundation.BorderStroke(1.dp, glassBorder)) {
                 Column {
-                    Row(modifier = Modifier.fillMaxWidth().clickable { onToggleDarkMode(settingsToggleCenter) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Row(modifier = Modifier.fillMaxWidth().clickable { onToggleDarkMode(settingsToggleCenterHolder[0]) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(if (isDarkMode) Icons.Filled.WbSunny else Icons.Filled.DarkMode, null, tint = if (isDarkMode) Color(0xFFFFD700) else Color(0xFF475569))
                             Spacer(modifier = Modifier.width(16.dp))
@@ -3246,10 +3294,10 @@ fun SettingsScreen(isDarkMode: Boolean, onToggleDarkMode: (Offset?) -> Unit, onN
                         }
                         Switch(
                             checked = isDarkMode,
-                            onCheckedChange = { onToggleDarkMode(settingsToggleCenter) },
+                            onCheckedChange = { onToggleDarkMode(settingsToggleCenterHolder[0]) },
                             modifier = Modifier.onGloballyPositioned { coords ->
                                 val pos = coords.positionInRoot()
-                                settingsToggleCenter = Offset(
+                                settingsToggleCenterHolder[0] = Offset(
                                     pos.x + coords.size.width / 2f,
                                     pos.y + coords.size.height / 2f
                                 )

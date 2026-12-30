@@ -223,21 +223,15 @@ fun ImmersiveLyricsScreen(
                         val isActive = index == activeIndex
                         
                         val animatedAlpha by animateFloatAsState(
-                            targetValue = if (isActive) 1f else 0.4f,
+                            targetValue = if (isActive) 1f else 0.38f,
                             animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
                             label = "alpha"
                         )
                         
                         val animatedScale by animateFloatAsState(
-                            targetValue = if (isActive) 1f else 0.98f,
+                            targetValue = if (isActive) 1f else 0.96f,
                             animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
                             label = "scale"
-                        )
-
-                        val animatedBlur by animateFloatAsState(
-                            targetValue = if (isActive) 0f else 1f,
-                            animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
-                            label = "blur"
                         )
                         
                         Text(
@@ -256,7 +250,6 @@ fun ImmersiveLyricsScreen(
                                     transformOrigin = TransformOrigin(0f, 0.5f)
                                     alpha = animatedAlpha
                                 }
-                                .blur(if (animatedBlur > 0.1f) animatedBlur.dp else 0.dp)
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null

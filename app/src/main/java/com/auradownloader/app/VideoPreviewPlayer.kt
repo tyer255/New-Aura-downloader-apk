@@ -48,7 +48,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -110,8 +109,10 @@ fun findPreviewVideoCandidate(result: DownloadResult): PreviewVideoCandidate? {
             lbl.contains("thumbnail") || lbl.contains("cover") || lbl.contains("photo") ||
             lbl.contains("image") || lbl.contains("zip") || lbl.contains("jpg") ||
             lbl.contains("png") || lbl.contains("webp") || lbl.contains("lyric") ||
+            lbl.contains("gif") ||
             u.contains("spotify-resolve") || u.endsWith(".mp3") || u.endsWith(".m4a") ||
-            u.endsWith(".jpg") || u.endsWith(".jpeg") || u.endsWith(".png") || u.endsWith(".webp")
+            u.endsWith(".jpg") || u.endsWith(".jpeg") || u.endsWith(".png") || u.endsWith(".webp") ||
+            u.contains(".gif")
         !isNonVideo && q.url.isNotBlank()
     }
 
@@ -238,25 +239,31 @@ private fun VideoTimelineScrubber(
         label = "scrubber_track_height"
     )
 
+    val trackPadPx = with(androidx.compose.ui.platform.LocalDensity.current) { 7.dp.toPx() }
+
+    fun fractionFromX(x: Float, width: Int): Float {
+        val usable = (width.toFloat() - trackPadPx * 2f).coerceAtLeast(1f)
+        return ((x - trackPadPx) / usable).coerceIn(0f, 1f)
+    }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .minimumInteractiveComponentSize()
-            .height(28.dp)
+            .height(48.dp)
             .testTag("video_preview_scrubber")
-            .pointerInput(safeDuration) {
+            .pointerInput(safeDuration, trackPadPx) {
                 detectTapGestures { offset ->
-                    val fraction = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    val fraction = fractionFromX(offset.x, size.width)
                     val targetMs = (fraction * safeDuration).toLong()
                     onSeekPreview(targetMs)
                     onSeekCommit(targetMs)
                 }
             }
-            .pointerInput(safeDuration) {
+            .pointerInput(safeDuration, trackPadPx) {
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
                         isScrubbing = true
-                        val fraction = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        val fraction = fractionFromX(offset.x, size.width)
                         scrubFraction = fraction
                         onSeekPreview((fraction * safeDuration).toLong())
                     },
@@ -270,7 +277,7 @@ private fun VideoTimelineScrubber(
                     },
                     onHorizontalDrag = { change, _ ->
                         change.consume()
-                        val fraction = (change.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        val fraction = fractionFromX(change.position.x, size.width)
                         scrubFraction = fraction
                         onSeekPreview((fraction * safeDuration).toLong())
                     }
@@ -281,13 +288,13 @@ private fun VideoTimelineScrubber(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(20.dp)
+                .height(24.dp)
         ) {
             val centerY = size.height / 2f
             val trackPx = trackHeight.toPx()
             val radiusPx = thumbRadius.toPx()
-            val usableWidth = (size.width - radiusPx * 2f).coerceAtLeast(1f)
-            val startX = radiusPx
+            val usableWidth = (size.width - trackPadPx * 2f).coerceAtLeast(1f)
+            val startX = trackPadPx
             val endX = startX + usableWidth
             val corner = CornerRadius(trackPx / 2f, trackPx / 2f)
 
@@ -433,11 +440,10 @@ private fun VideoPlayerSurface(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Black.copy(alpha = 0.52f),
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.78f)
-                            )
+                            0.0f to Color.Black.copy(alpha = 0.46f),
+                            0.28f to Color.Transparent,
+                            0.62f to Color.Transparent,
+                            1.0f to Color.Black.copy(alpha = 0.80f)
                         )
                     )
                     .then(
@@ -450,113 +456,182 @@ private fun VideoPlayerSurface(
                         }
                     )
             ) {
-                // Close / Exit fullscreen button (48dp touch target)
+                // Close / Exit fullscreen button (48dp touch target, crisp 30dp visual circle)
                 IconButton(
                     onClick = if (isFullscreen) onToggleFullscreen else onClosePreview,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(4.dp)
                         .testTag(if (isFullscreen) "video_fullscreen_close_button" else "video_preview_close_button")
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(30.dp)
                             .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.55f)),
+                            .background(Color.Black.copy(alpha = 0.56f))
+                            .border(0.75.dp, Color.White.copy(alpha = 0.18f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,
                             contentDescription = if (isFullscreen) "Exit fullscreen" else "Close preview",
                             tint = Color.White,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
 
-                // Center Play/Pause toggle
+                // Center Play/Pause toggle (clean 50dp inline / 62dp fullscreen, zero overlap)
                 if (!isResolving && !isBuffering) {
+                    val playBtnSize = if (isFullscreen) 64.dp else 50.dp
                     IconButton(
                         onClick = onTogglePlayPause,
                         modifier = Modifier
                             .align(Alignment.Center)
-                            .size(58.dp)
+                            .size(playBtnSize)
                             .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.55f))
-                            .border(1.2.dp, Color.White.copy(alpha = 0.8f), CircleShape)
+                            .background(Color.Black.copy(alpha = 0.56f))
+                            .border(1.2.dp, Color.White.copy(alpha = 0.82f), CircleShape)
                     ) {
                         Icon(
                             imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                             contentDescription = if (isPlaying) "Pause preview" else "Play preview",
                             tint = Color.White,
-                            modifier = Modifier.size(30.dp)
+                            modifier = Modifier.size(if (isFullscreen) 34.dp else 26.dp)
                         )
                     }
                 }
 
-                // Bottom thin scrubber + compact controls row
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(horizontal = if (isFullscreen) 14.dp else 8.dp, vertical = if (isFullscreen) 8.dp else 2.dp)
-                ) {
-                    VideoTimelineScrubber(
-                        currentPosMs = currentPosMs,
-                        bufferedPosMs = bufferedPosMs,
-                        durationMs = durationMs,
-                        activeColor = activeTrackColor,
-                        onSeekPreview = onSeekPreview,
-                        onSeekCommit = onSeekCommit
-                    )
+                if (isFullscreen) {
+                    // Fullscreen cinema-style stacked controls (ample screen height)
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        VideoTimelineScrubber(
+                            currentPosMs = currentPosMs,
+                            bufferedPosMs = bufferedPosMs,
+                            durationMs = durationMs,
+                            activeColor = activeTrackColor,
+                            onSeekPreview = onSeekPreview,
+                            onSeekCommit = onSeekCommit
+                        )
 
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = formatPreviewDuration(currentPosMs),
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
+                                )
+                                Text(
+                                    text = " / ${formatPreviewDuration(durationMs)}",
+                                    color = Color.White.copy(alpha = 0.72f),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
+                                )
+                            }
+
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = onToggleMute,
+                                    modifier = Modifier.testTag("video_preview_mute_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
+                                        contentDescription = if (isMuted) "Unmute preview" else "Mute preview",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = onToggleFullscreen,
+                                    modifier = Modifier.testTag("video_preview_fullscreen_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.FullscreenExit,
+                                        contentDescription = "Exit fullscreen",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(23.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Inline compact single-row bottom bar (exact 48dp height — zero overlap with center Play/Pause!)
                     Row(
                         modifier = Modifier
+                            .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .padding(start = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .height(48.dp)
+                            .padding(start = 10.dp, end = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = formatPreviewDuration(currentPosMs),
-                                color = Color.White,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
-                            )
-                            Text(
-                                text = " / ${formatPreviewDuration(durationMs)}",
-                                color = Color.White.copy(alpha = 0.72f),
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
+                        Text(
+                            text = formatPreviewDuration(currentPosMs),
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
+                        )
+
+                        Spacer(modifier = Modifier.width(6.dp))
+
+                        VideoTimelineScrubber(
+                            currentPosMs = currentPosMs,
+                            bufferedPosMs = bufferedPosMs,
+                            durationMs = durationMs,
+                            activeColor = activeTrackColor,
+                            onSeekPreview = onSeekPreview,
+                            onSeekCommit = onSeekCommit,
+                            modifier = Modifier.weight(1f)
+                        )
+
+                        Spacer(modifier = Modifier.width(6.dp))
+
+                        Text(
+                            text = formatPreviewDuration(durationMs),
+                            color = Color.White.copy(alpha = 0.78f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
+                        )
+
+                        IconButton(
+                            onClick = onToggleMute,
+                            modifier = Modifier.testTag("video_preview_mute_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
+                                contentDescription = if (isMuted) "Unmute preview" else "Mute preview",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
 
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = onToggleMute,
-                                modifier = Modifier.testTag("video_preview_mute_button")
-                            ) {
-                                Icon(
-                                    imageVector = if (isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
-                                    contentDescription = if (isMuted) "Unmute preview" else "Mute preview",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            IconButton(
-                                onClick = onToggleFullscreen,
-                                modifier = Modifier.testTag("video_preview_fullscreen_button")
-                            ) {
-                                Icon(
-                                    imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                                    contentDescription = if (isFullscreen) "Exit fullscreen" else "Expand video preview",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
+                        IconButton(
+                            onClick = onToggleFullscreen,
+                            modifier = Modifier.testTag("video_preview_fullscreen_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Fullscreen,
+                                contentDescription = "Expand video preview",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
                 }
@@ -835,33 +910,35 @@ fun InlineVideoPreviewPlayer(
                 )
             }
 
-            // Bottom-right expand button right from thumbnail preview too
-            IconButton(
-                onClick = {
-                    MusicController.pause()
-                    previewError = false
-                    showControls = true
-                    isPlayerActive = true
-                    isFullscreen = true
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(2.dp)
-                    .testTag("video_preview_expand_thumbnail_button")
-            ) {
-                Box(
+            // Bottom-right expand button right from thumbnail preview (hidden on error to prevent overlap)
+            if (!previewError) {
+                IconButton(
+                    onClick = {
+                        MusicController.pause()
+                        previewError = false
+                        showControls = true
+                        isPlayerActive = true
+                        isFullscreen = true
+                    },
                     modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.58f)),
-                    contentAlignment = Alignment.Center
+                        .align(Alignment.BottomEnd)
+                        .padding(2.dp)
+                        .testTag("video_preview_expand_thumbnail_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Fullscreen,
-                        contentDescription = "Expand video preview",
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.58f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Fullscreen,
+                            contentDescription = "Expand video preview",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
 

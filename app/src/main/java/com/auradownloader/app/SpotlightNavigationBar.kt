@@ -26,11 +26,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
@@ -44,13 +42,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -110,19 +106,13 @@ fun SpotlightNavigationBar(
         }
     }
 
+    val beamPath = remember { Path() }
+
     // Keep synced when route changes externally (Back press, selecting a platform, etc.).
     LaunchedEffect(safeIndex) {
         if (safeIndex != visualIndex) {
             animateBeamTo(safeIndex)
         }
-    }
-
-    // Continuous smooth active-label weight flip without snapping prematurely.
-    var illuminatedIndex by remember { mutableIntStateOf(safeIndex) }
-    LaunchedEffect(beamProgress) {
-        snapshotFlow { kotlin.math.round(beamProgress.value).toInt() }
-            .distinctUntilChanged()
-            .collect { illuminatedIndex = it }
     }
 
     Box(
@@ -201,16 +191,15 @@ fun SpotlightNavigationBar(
                     )
                 }
 
-                // 2) Single smooth diffused downward spotlight cone (no double-cone overlap)
+                // 2) Single smooth diffused downward spotlight cone (reuses Path — zero GC churn)
                 val topHalfWidth = 22.dp.toPx()
                 val bottomHalfWidth = slotWidth * 0.48f
-                val beamPath = Path().apply {
-                    moveTo(beamCenterX - topHalfWidth, 0f)
-                    lineTo(beamCenterX + topHalfWidth, 0f)
-                    lineTo(beamCenterX + bottomHalfWidth, size.height)
-                    lineTo(beamCenterX - bottomHalfWidth, size.height)
-                    close()
-                }
+                beamPath.rewind()
+                beamPath.moveTo(beamCenterX - topHalfWidth, 0f)
+                beamPath.lineTo(beamCenterX + topHalfWidth, 0f)
+                beamPath.lineTo(beamCenterX + bottomHalfWidth, size.height)
+                beamPath.lineTo(beamCenterX - bottomHalfWidth, size.height)
+                beamPath.close()
                 drawPath(
                     path = beamPath,
                     brush = Brush.verticalGradient(
@@ -258,54 +247,90 @@ fun SpotlightNavigationBar(
                 )
             }
 
-            // Navigation items row illuminated continuously as the beam glides over each tab.
+            // Navigation items row illuminated strictly in GPU layer phase — zero recompositions while gliding.
             Row(
                 modifier = Modifier.fillMaxSize(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 items.forEachIndexed { index, screen ->
-                    val proximity = (1f - abs(beamProgress.value - index)).coerceIn(0f, 1f)
-                    val easedProximity = proximity * proximity * (3f - 2f * proximity) // smoothstep
-                    val itemColor = lerp(unselectedColor, accentColor, easedProximity)
-                    val isCurrentlyLit = index == illuminatedIndex
-
-                    Column(
+                    val interactionSource = remember { MutableInteractionSource() }
+                    Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
                             .testTag("nav_tab_${screen.route}")
                             .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
+                                interactionSource = interactionSource,
                                 indication = null
                             ) {
                                 animateBeamTo(index)
                                 onItemSelected(screen)
                             }
                             .padding(top = 6.dp, bottom = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = screen.icon,
-                            contentDescription = screen.label,
-                            tint = itemColor,
-                            modifier = Modifier
-                                .size(23.dp)
-                                .graphicsLayer {
-                                    val s = 1f + (0.07f * easedProximity)
-                                    scaleX = s
-                                    scaleY = s
-                                    translationY = (-1.5f * easedProximity).dp.toPx()
-                                }
-                        )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Text(
-                            text = screen.label,
-                            color = itemColor,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (isCurrentlyLit) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1
-                        )
+                        // Shared GPU-only proximity transform container
+                        Box(
+                            modifier = Modifier.graphicsLayer {
+                                val proximity = (1f - abs(beamProgress.value - index)).coerceIn(0f, 1f)
+                                val eased = proximity * proximity * (3f - 2f * proximity)
+                                val s = 1f + (0.07f * eased)
+                                scaleX = s
+                                scaleY = s
+                                translationY = (-1.5f * eased).dp.toPx()
+                            },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            // Unselected base layer (fades slightly as active layer lights up)
+                            Column(
+                                modifier = Modifier.graphicsLayer {
+                                    val proximity = (1f - abs(beamProgress.value - index)).coerceIn(0f, 1f)
+                                    val eased = proximity * proximity * (3f - 2f * proximity)
+                                    alpha = 1f - (0.35f * eased)
+                                },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = screen.icon,
+                                    contentDescription = screen.label,
+                                    tint = unselectedColor,
+                                    modifier = Modifier.size(23.dp)
+                                )
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = screen.label,
+                                    color = unselectedColor,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
+                            // Active illuminated overlay (crossfades strictly in GPU layer phase)
+                            Column(
+                                modifier = Modifier.graphicsLayer {
+                                    val proximity = (1f - abs(beamProgress.value - index)).coerceIn(0f, 1f)
+                                    alpha = proximity * proximity * (3f - 2f * proximity)
+                                },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = screen.icon,
+                                    contentDescription = null,
+                                    tint = accentColor,
+                                    modifier = Modifier.size(23.dp)
+                                )
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = screen.label,
+                                    color = accentColor,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
                 }
             }
