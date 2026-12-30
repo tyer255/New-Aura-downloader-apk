@@ -45,17 +45,26 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Create temporary debug keystore
+      - name: Restore consistent debug keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ ! -f ./debug.keystore ]; then
-            echo "Generating temporary debug.keystore..."
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "Restoring debug.keystore from DEBUG_KEYSTORE_BASE64 secret..."
+            echo "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > ./debug.keystore
+          elif [ -f ./debug.keystore.base64 ]; then
+            echo "Restoring debug.keystore from repository debug.keystore.base64..."
+            tr -d '[:space:]' < ./debug.keystore.base64 | base64 -d > ./debug.keystore
+          elif [ ! -f ./debug.keystore ]; then
+            echo "Warning: No saved keystore found. Generating temporary debug.keystore..."
             keytool -genkey -v -keystore ./debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
-          if [ ! -f ./debug.keystore ]; then
-            echo "Error: Failed to create debug.keystore."
+          if [ ! -s ./debug.keystore ]; then
+            echo "Error: debug.keystore is missing or empty."
             exit 1
           fi
-          echo "debug.keystore created and verified successfully."
+          echo "Signing certificate fingerprint:"
+          keytool -list -v -keystore ./debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA256:|SHA1:" || true
 
       - name: Build debug APK
         env:
@@ -135,17 +144,14 @@ jobs:
           RELEASE_TAG="debug-apk-build-${{ github.run_number }}-${{ github.run_attempt }}"
           RELEASE_TITLE="Debug APK Build #${{ github.run_number }}"
           
+          COMMIT_SUMMARY=$(git log -1 --pretty=%s 2>/dev/null || echo "")
           RELEASE_NOTES=$(cat <<EOF
-          ### Automated Debug APK Build
-          This is an automatically generated debug APK built by GitHub Actions.
-          
-          - **Run Number**: #${{ github.run_number }}
-          - **Run Attempt**: #${{ github.run_attempt }}
-          - **Source Commit**: ${{ github.sha }}
-          
-          > **Note**: This APK is intended for testing and evaluation purposes. It is not a Play Store production release and is signed with a temporary debug keystore.
+          - Bug fixes and performance improvements.
           EOF
           )
+          if [ -n "$COMMIT_SUMMARY" ] && ! echo "$COMMIT_SUMMARY" | grep -qiE "merge|ci:|workflow|keystore|action"; then
+            RELEASE_NOTES="- ${COMMIT_SUMMARY}"
+          fi
           
           gh release create "$RELEASE_TAG" "$ASSET_PATH" \
             --title "$RELEASE_TITLE" \

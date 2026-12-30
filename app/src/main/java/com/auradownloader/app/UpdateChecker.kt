@@ -190,6 +190,23 @@ private fun formatFileSize(bytes: Long): String? {
     }
 }
 
+private val DEVELOPER_NOTE_KEYWORDS = listOf(
+    "automated debug apk",
+    "automatically generated",
+    "built by github actions",
+    "github actions",
+    "run number",
+    "run attempt",
+    "source commit",
+    "debug keystore",
+    "temporary debug",
+    "testing and evaluation",
+    "play store production",
+    "commit sha",
+    "workflow run",
+    "artifact"
+)
+
 private fun cleanReleaseNotes(body: String): String {
     if (body.isBlank()) return ""
     val cleanedLines = body.lines()
@@ -201,7 +218,11 @@ private fun cleanReleaseNotes(body: String): String {
                 .replace("`", "")
                 .trim()
         }
-        .filter { it.isNotEmpty() }
+        .filter { line ->
+            if (line.isEmpty()) return@filter false
+            val lower = line.lowercase(Locale.US)
+            DEVELOPER_NOTE_KEYWORDS.none { lower.contains(it) }
+        }
         .take(6)
 
     val joined = cleanedLines.joinToString("\n")
@@ -534,90 +555,39 @@ internal fun MandatoryUpdateDialog(
                     textAlign = TextAlign.Center
                 )
 
-                Spacer(modifier = Modifier.height(16.dp))
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val buildLabel = if (
-                        installedBuildNumber != null &&
-                        installedBuildNumber > 0 &&
-                        installedBuildNumber != info.tag.runNumber
-                    ) {
-                        stringResource(
-                            R.string.update_build_transition,
-                            installedBuildNumber,
-                            info.tag.runNumber
-                        )
-                    } else {
-                        stringResource(R.string.update_build_single, info.tag.runNumber)
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(100.dp),
-                        color = pillBg
-                    ) {
-                        Text(
-                            text = buildLabel,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = pillText,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                    }
-
-                    info.assetSizeLabel?.let { sizeLabel ->
-                        Surface(
-                            shape = RoundedCornerShape(100.dp),
-                            color = pillBg
-                        ) {
-                            Text(
-                                text = sizeLabel,
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.Medium,
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                color = bodyColor,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
+                val displayNotes = info.notesSummary.ifBlank {
+                    stringResource(R.string.update_whats_new_default)
                 }
 
-                if (info.notesSummary.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Surface(
+                Spacer(modifier = Modifier.height(18.dp))
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 128.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = notesBg,
+                    border = BorderStroke(1.dp, borderColor)
+                ) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 128.dp),
-                        shape = RoundedCornerShape(16.dp),
-                        color = notesBg,
-                        border = BorderStroke(1.dp, borderColor)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 14.dp, vertical = 12.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.update_whats_new_label),
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 0.4.sp
-                                ),
-                                color = titleColor.copy(alpha = 0.85f)
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = info.notesSummary,
-                                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
-                                color = bodyColor
-                            )
-                        }
+                        Text(
+                            text = stringResource(R.string.update_whats_new_label),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.4.sp
+                            ),
+                            color = titleColor.copy(alpha = 0.85f)
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = displayNotes,
+                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+                            color = bodyColor
+                        )
                     }
                 }
 

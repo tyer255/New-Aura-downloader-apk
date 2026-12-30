@@ -1839,7 +1839,7 @@ fun MainScreen(
         enter = EnterTransition.None,
         exit = slideOutVertically(
             targetOffsetY = { fullHeight -> -fullHeight },
-            animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 460, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
         ),
         modifier = Modifier
             .fillMaxSize()

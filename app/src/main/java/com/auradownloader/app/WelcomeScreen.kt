@@ -1,8 +1,11 @@
 package com.auradownloader.app
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
@@ -14,6 +17,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,6 +32,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.viewinterop.AndroidView
@@ -69,6 +76,20 @@ private fun mapWelcomePlatform(platformId: String): Platform = when (platformId.
     else -> Platform.YOUTUBE
 }
 
+private fun captureWebViewSnapshot(view: WebView): ImageBitmap? {
+    val w = view.width
+    val h = view.height
+    if (w <= 0 || h <= 0) return null
+    return try {
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        view.draw(canvas)
+        bmp.asImageBitmap()
+    } catch (_: Throwable) {
+        null
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun WelcomeScreen(
@@ -76,6 +97,8 @@ fun WelcomeScreen(
 ) {
     val context = LocalContext.current
     var legalPage by remember { mutableStateOf<WelcomeLegalPage?>(null) }
+    var exitSnapshot by remember { mutableStateOf<ImageBitmap?>(null) }
+    var isExiting by remember { mutableStateOf(false) }
 
     val webView = remember(context) {
         WebView(context).apply {
@@ -84,6 +107,7 @@ fun WelcomeScreen(
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
             setBackgroundColor(android.graphics.Color.parseColor("#070709"))
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
             overScrollMode = WebView.OVER_SCROLL_NEVER
@@ -113,7 +137,16 @@ fun WelcomeScreen(
 
             addJavascriptInterface(
                 AuraWelcomeBridge(
-                    onGetStarted = { platformId -> onGetStarted(mapWelcomePlatform(platformId)) },
+                    onGetStarted = { platformId ->
+                        if (!isExiting) {
+                            isExiting = true
+                            // Snapshot the WebView into a pure GPU bitmap so the upward slide exit
+                            // runs at locked 60/120fps without live WebView surface lag.
+                            exitSnapshot = captureWebViewSnapshot(this)
+                            onPause()
+                            onGetStarted(mapWelcomePlatform(platformId))
+                        }
+                    },
                     onOpenTerms = { legalPage = WelcomeLegalPage.TERMS },
                     onOpenPrivacy = { legalPage = WelcomeLegalPage.PRIVACY }
                 ),
@@ -138,13 +171,26 @@ fun WelcomeScreen(
             .background(Color(0xFF070709))
             .testTag("welcome_screen")
     ) {
-        AndroidView(
-            factory = { webView },
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-        )
+        val snapshot = exitSnapshot
+        if (snapshot != null) {
+            Image(
+                bitmap = snapshot,
+                contentDescription = null,
+                contentScale = ContentScale.FillBounds,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            )
+        } else {
+            AndroidView(
+                factory = { webView },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            )
+        }
 
         AnimatedVisibility(
             visible = legalPage != null,

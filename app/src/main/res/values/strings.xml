@@ -6,10 +6,11 @@
     <string name="widget_title">Aura Fast Downloader</string>
     <string name="widget_description">Quickly paste link and download media right from your home screen.</string>
     <string name="update_required_title">Update Required</string>
-    <string name="update_required_message">A newer debug APK build is available on GitHub. Download and install it to keep using the app.</string>
+    <string name="update_required_message">New update available, please update.</string>
     <string name="update_now_button">Update Now</string>
     <string name="update_check_again_button">Check Again</string>
-    <string name="update_whats_new_label">What\'s in this build</string>
+    <string name="update_whats_new_label">What\'s new</string>
+    <string name="update_whats_new_default">Bug fixes and performance improvements.</string>
     <string name="update_build_transition">Build #%1$d \u2192 Build #%2$d</string>
     <string name="update_build_single">Latest: Build #%1$d</string>
     <string name="update_error_no_browser">No browser app found to open the download link.</string>

@@ -201,31 +201,10 @@ fun SpotlightNavigationBar(
                     )
                 }
 
-                // 2) Wide soft outer ambient bloom traveling with the beam
-                val outerConeTop = 26.dp.toPx()
-                val outerConeBottom = slotWidth * 0.58f
-                val outerPath = Path().apply {
-                    moveTo(beamCenterX - outerConeTop, 0f)
-                    lineTo(beamCenterX + outerConeTop, 0f)
-                    lineTo(beamCenterX + outerConeBottom, size.height)
-                    lineTo(beamCenterX - outerConeBottom, size.height)
-                    close()
-                }
-                drawPath(
-                    path = outerPath,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            spotlightColor.copy(alpha = if (isDarkMode) 0.10f else 0.05f),
-                            spotlightColor.copy(alpha = if (isDarkMode) 0.03f else 0.015f),
-                            Color.Transparent
-                        )
-                    )
-                )
-
-                // 3) Focused sliding downward spotlight cone
-                val topHalfWidth = 19.dp.toPx()
-                val bottomHalfWidth = slotWidth * 0.40f
-                val innerPath = Path().apply {
+                // 2) Single smooth diffused downward spotlight cone (no double-cone overlap)
+                val topHalfWidth = 22.dp.toPx()
+                val bottomHalfWidth = slotWidth * 0.48f
+                val beamPath = Path().apply {
                     moveTo(beamCenterX - topHalfWidth, 0f)
                     lineTo(beamCenterX + topHalfWidth, 0f)
                     lineTo(beamCenterX + bottomHalfWidth, size.height)
@@ -233,23 +212,22 @@ fun SpotlightNavigationBar(
                     close()
                 }
                 drawPath(
-                    path = innerPath,
+                    path = beamPath,
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            spotlightColor.copy(alpha = if (isDarkMode) 0.24f else 0.12f),
-                            spotlightColor.copy(alpha = if (isDarkMode) 0.07f else 0.035f),
+                            spotlightColor.copy(alpha = if (isDarkMode) 0.24f else 0.11f),
+                            spotlightColor.copy(alpha = if (isDarkMode) 0.08f else 0.035f),
                             Color.Transparent
                         )
                     )
                 )
 
-                // 4) Soft radial halo right beneath the top ambience bar
-                val haloRadius = 48.dp.toPx()
+                // 3) Soft radial halo right beneath the glowing top indicator line
+                val haloRadius = 44.dp.toPx()
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            spotlightColor.copy(alpha = if (isDarkMode) 0.34f else 0.16f),
-                            spotlightColor.copy(alpha = if (isDarkMode) 0.10f else 0.04f),
+                            spotlightColor.copy(alpha = if (isDarkMode) 0.28f else 0.13f),
                             Color.Transparent
                         ),
                         center = Offset(beamCenterX, 0f),
