@@ -179,6 +179,10 @@ import org.json.JSONObject
 import android.content.BroadcastReceiver
 import android.content.IntentFilter
 import com.airbnb.lottie.compose.*
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 
 data class MediaQuality(
     val label: String,
@@ -1603,6 +1607,17 @@ fun MainScreen(
     incomingSharedUrl: String? = null,
     onSharedUrlConsumed: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    var showWelcome by remember {
+        mutableStateOf(!PreferencesHelper.hasCompletedOnboarding(context) && incomingSharedUrl.isNullOrEmpty())
+    }
+    LaunchedEffect(incomingSharedUrl) {
+        if (!incomingSharedUrl.isNullOrEmpty() && showWelcome) {
+            PreferencesHelper.setOnboardingCompleted(context)
+            showWelcome = false
+        }
+    }
+
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
@@ -1610,8 +1625,50 @@ fun MainScreen(
     var isDarkMode by remember { mutableStateOf(true) }
     var selectedPlatform by remember { mutableStateOf(Platform.YOUTUBE) }
 
+    val rootView = androidx.compose.ui.platform.LocalView.current
+    val themeRevealScope = rememberCoroutineScope()
+    var revealBitmap by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    var revealOrigin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    val revealProgress = remember { Animatable(0f) }
+    var revealJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
+    val toggleThemeWithReveal: (androidx.compose.ui.geometry.Offset?) -> Unit = { origin ->
+        val w = rootView.width
+        val h = rootView.height
+        if (w > 0 && h > 0) {
+            val captured = try {
+                val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+                val canvas = android.graphics.Canvas(bmp)
+                rootView.draw(canvas)
+                bmp.asImageBitmap()
+            } catch (_: Throwable) {
+                null
+            }
+            if (captured != null) {
+                revealJob?.cancel()
+                revealOrigin = origin ?: androidx.compose.ui.geometry.Offset(w / 2f, h / 2f)
+                revealBitmap = captured
+                isDarkMode = !isDarkMode
+                revealJob = themeRevealScope.launch {
+                    revealProgress.snapTo(0f)
+                    revealProgress.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(durationMillis = 800, easing = FastOutSlowInEasing)
+                    )
+                    revealBitmap = null
+                }
+            } else {
+                isDarkMode = !isDarkMode
+            }
+        } else {
+            isDarkMode = !isDarkMode
+        }
+    }
+
     val items = listOf(Screen.Home, Screen.Platforms, Screen.Settings)
-    UpdateChecker(context = LocalContext.current, isDarkMode = isDarkMode)
+    if (!showWelcome) {
+        UpdateChecker(context = context, isDarkMode = isDarkMode)
+    }
 
     val backgroundBrush = if (isDarkMode) {
         if (currentDestination?.route == Screen.Home.route) {
@@ -1627,35 +1684,24 @@ fun MainScreen(
         }
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         bottomBar = {
-            NavigationBar(
-                containerColor = if (isDarkMode) Color(0xFF0C0A09).copy(alpha = 0.92f) else Color.White.copy(alpha = 0.95f),
-                contentColor = if (isDarkMode) Color.White else Color(0xFF0F172A)
-            ) {
-                items.forEach { screen ->
-                    val selected = currentDestination?.hierarchy?.any { it.route == screen.route } == true
-                    NavigationBarItem(
-                        icon = { Icon(screen.icon, contentDescription = null) },
-                        label = { Text(screen.label) },
-                        selected = selected,
-                        onClick = {
-                            navController.navigate(screen.route) {
-                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = if (isDarkMode) Color(0xFF10B981) else Color(0xFF0066FF),
-                            selectedTextColor = if (isDarkMode) Color(0xFF10B981) else Color(0xFF0066FF),
-                            unselectedIconColor = if (isDarkMode) Color(0xFF888888) else Color(0xFF64748B),
-                            unselectedTextColor = if (isDarkMode) Color(0xFF888888) else Color(0xFF64748B),
-                            indicatorColor = Color.Transparent
-                        )
-                    )
+            val activeNavIndex = items.indexOfFirst { screen ->
+                currentDestination?.hierarchy?.any { it.route == screen.route } == true
+            }.coerceAtLeast(0)
+            SpotlightNavigationBar(
+                items = items,
+                selectedIndex = activeNavIndex,
+                isDarkMode = isDarkMode,
+                onItemSelected = { screen ->
+                    navController.navigate(screen.route) {
+                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
                 }
-            }
+            )
         }
     ) { innerPadding ->
         Box(
@@ -1675,7 +1721,7 @@ fun MainScreen(
                 composable(Screen.Home.route) {
                     HomeScreen(
                         isDarkMode = isDarkMode,
-                        onToggleDarkMode = { isDarkMode = !isDarkMode },
+                        onToggleDarkMode = toggleThemeWithReveal,
 
                         selectedPlatform = selectedPlatform,
                         onPlatformSelected = { selectedPlatform = it },
@@ -1689,7 +1735,7 @@ fun MainScreen(
                         navController.navigate(Screen.Home.route) { popUpTo(navController.graph.findStartDestination().id) }
                     }
                 }
-                composable(Screen.Settings.route) { SettingsScreen(isDarkMode, { isDarkMode = !isDarkMode }, { navController.navigate(it) }) }
+                composable(Screen.Settings.route) { SettingsScreen(isDarkMode, toggleThemeWithReveal, { navController.navigate(it) }) }
                 composable(Screen.PrivacyPolicy.route) { PrivacyPolicyScreen(isDarkMode, { navController.popBackStack() }) }
                 composable(Screen.Terms.route) { TermsScreen(isDarkMode, { navController.popBackStack() }) }
                 
@@ -1701,13 +1747,72 @@ fun MainScreen(
             }
         }
     }
+
+    AnimatedVisibility(
+        visible = showWelcome,
+        enter = EnterTransition.None,
+        exit = slideOutVertically(
+            targetOffsetY = { fullHeight -> -fullHeight },
+            animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing)
+        ),
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(10f)
+    ) {
+        WelcomeScreen(
+            onGetStarted = { chosenPlatform ->
+                PreferencesHelper.setOnboardingCompleted(context)
+                selectedPlatform = chosenPlatform
+                showWelcome = false
+            }
+        )
+    }
+
+    // Circular theme reveal overlay matching Din Raat Toggle (800ms ease-in-out from button center)
+    val activeRevealBitmap = revealBitmap
+    if (activeRevealBitmap != null) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(20f)
+        ) {
+            val cx = revealOrigin.x
+            val cy = revealOrigin.y
+            val maxRadius = kotlin.math.hypot(
+                kotlin.math.max(cx, size.width - cx),
+                kotlin.math.max(cy, size.height - cy)
+            )
+            val radius = revealProgress.value * maxRadius
+            val inverseCirclePath = androidx.compose.ui.graphics.Path().apply {
+                fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
+                addRect(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height))
+                if (radius > 0f) {
+                    addOval(
+                        androidx.compose.ui.geometry.Rect(
+                            left = cx - radius,
+                            top = cy - radius,
+                            right = cx + radius,
+                            bottom = cy + radius
+                        )
+                    )
+                }
+            }
+            clipPath(inverseCirclePath) {
+                drawImage(
+                    image = activeRevealBitmap,
+                    dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt(), size.height.toInt())
+                )
+            }
+        }
+    }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     isDarkMode: Boolean,
-    onToggleDarkMode: () -> Unit,
+    onToggleDarkMode: (Offset?) -> Unit,
     selectedPlatform: Platform,
     onPlatformSelected: (Platform) -> Unit,
     incomingSharedUrl: String? = null,
@@ -1950,9 +2055,32 @@ fun HomeScreen(
                             Icon(Icons.Filled.Notifications, "Notifications", tint = textColor, modifier = Modifier.size(20.dp))
                         }
                     }
+                    var themeBtnCenter by remember { mutableStateOf<Offset?>(null) }
+                    val themeInteraction = remember { MutableInteractionSource() }
+                    val isThemePressed by themeInteraction.collectIsPressedAsState()
+                    val themeScale by animateFloatAsState(
+                        targetValue = if (isThemePressed) 0.92f else 1f,
+                        animationSpec = tween(durationMillis = 120),
+                        label = "theme_btn_scale"
+                    )
                     IconButton(
-                        onClick = onToggleDarkMode,
-                        modifier = Modifier.clip(CircleShape).background(glassBg).border(1.dp, glassBorder, CircleShape)
+                        onClick = { onToggleDarkMode(themeBtnCenter) },
+                        interactionSource = themeInteraction,
+                        modifier = Modifier
+                            .onGloballyPositioned { coords ->
+                                val pos = coords.positionInRoot()
+                                themeBtnCenter = Offset(
+                                    pos.x + coords.size.width / 2f,
+                                    pos.y + coords.size.height / 2f
+                                )
+                            }
+                            .graphicsLayer {
+                                scaleX = themeScale
+                                scaleY = themeScale
+                            }
+                            .clip(CircleShape)
+                            .background(glassBg)
+                            .border(1.dp, glassBorder, CircleShape)
                     ) {
                         Icon(if (isDarkMode) Icons.Filled.WbSunny else Icons.Filled.DarkMode, null, tint = if (isDarkMode) Color(0xFFFFD700) else Color(0xFF475569))
                     }
@@ -1960,17 +2088,54 @@ fun HomeScreen(
             }
         }
 
-            Spacer(modifier = Modifier.height(28.dp))
-            Text("Download Videos", color = textColor, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Black, textAlign = TextAlign.Center)
-            Text(
-                "Instantly", 
-                style = MaterialTheme.typography.headlineLarge.copy(
-                    brush = Brush.linearGradient(listOf(Color(0xFFFCA5A5), Color(0xFF3B82F6)))
-                ), 
-                fontWeight = FontWeight.Black, 
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(20.dp))
+            AnimatedContent(
+                targetState = selectedPlatform,
+                transitionSpec = {
+                    (fadeIn(tween(260, easing = FastOutSlowInEasing)) +
+                        scaleIn(initialScale = 0.82f, animationSpec = tween(280, easing = FastOutSlowInEasing))) togetherWith
+                        (fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                            scaleOut(targetScale = 0.88f, animationSpec = tween(180, easing = FastOutSlowInEasing)))
+                },
+                label = "selected_platform_hero"
+            ) { activePlatform ->
+                val isDarkBrand = activePlatform == Platform.THREADS || activePlatform == Platform.X || activePlatform == Platform.TIKTOK
+                val glowColor = if (isDarkBrand) {
+                    if (isDarkMode) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.14f)
+                } else {
+                    activePlatform.brandColor.copy(alpha = if (isDarkMode) 0.40f else 0.26f)
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier.size(116.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.radialGradient(
+                                        colors = listOf(glowColor, Color.Transparent)
+                                    )
+                                )
+                        )
+                        Platform3DIcon(
+                            platform = activePlatform,
+                            modifier = Modifier.size(76.dp),
+                            isDarkMode = isDarkMode
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = activePlatform.displayName,
+                        color = textColor,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Black,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
             Text("Paste link and save high quality media\nfrom your favorite platforms", color = subTextColor, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
             Spacer(modifier = Modifier.height(28.dp))
 
@@ -2095,196 +2260,92 @@ fun HomeScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            val downloadInteractionSource = remember { MutableInteractionSource() }
-            val isDownloadPressed by downloadInteractionSource.collectIsPressedAsState()
-            val isDarkBrandFill = selectedPlatform == Platform.THREADS || selectedPlatform == Platform.X || selectedPlatform == Platform.TIKTOK
-            val isLightBrandFill = selectedPlatform == Platform.SNAPCHAT
-            val downloadFillColor = if (isDarkBrandFill) Color(0xFF10B981) else selectedPlatform.brandColor
-            val targetFillFraction = when {
-                isDownloading -> extractionProgress.coerceIn(0.08f, 1f)
-                isDownloadPressed -> 1f
-                else -> 0f
-            }
-            val downloadFillFraction by animateFloatAsState(
-                targetValue = targetFillFraction,
-                animationSpec = tween(durationMillis = if (isDownloading) 180 else 300, easing = FastOutSlowInEasing),
-                label = "download_button_fill"
-            )
-            val isDownloadActive = isDownloading || isDownloadPressed
-            val downloadShadowElevation by animateDpAsState(
-                targetValue = if (isDownloadActive) 14.dp else 0.dp,
-                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-                label = "download_button_shadow"
-            )
-            val restingBorderColor = if (isDarkMode) Color.White.copy(alpha = 0.2f) else Color(0xFF334155)
-            val downloadBorderColor by animateColorAsState(
-                targetValue = if (isDownloadActive) downloadFillColor else restingBorderColor,
-                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-                label = "download_button_border"
-            )
-            val downloadContentColor by animateColorAsState(
-                targetValue = if (isLightBrandFill && downloadFillFraction > 0.55f) Color.Black else Color.White,
-                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-                label = "download_button_content"
-            )
-            val tooltipProgress by animateFloatAsState(
-                targetValue = if (isDownloadActive) 1f else 0f,
-                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-                label = "download_tooltip_progress"
-            )
-            val tooltipText = when {
-                isDownloading && extractionProgress >= 0.99f -> "100%"
-                isDownloading -> "${(extractionProgress * 100).toInt().coerceIn(1, 99)}%"
-                else -> "Download"
-            }
+            Button(
+                onClick = {
+                    if (url.isNotEmpty()) {
+                        coroutineScope.launch {
+                            extractionProgress = 0f
+                            MusicController.reset()
+                            isDownloading = true
+                            result = null
+                            previewThumbnailUrl = extractYouTubeVideoId(url)?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
+                            previewTitle = null
 
-            Box(modifier = Modifier.fillMaxWidth()) {
-                Button(
-                    onClick = {
-                        if (url.isNotEmpty()) {
-                            coroutineScope.launch {
-                                extractionProgress = 0f
-                                MusicController.reset()
-                                isDownloading = true
-                                result = null
-                                previewThumbnailUrl = extractYouTubeVideoId(url)?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
-                                previewTitle = null
-
-                                try {
-                                    val extResult = kotlinx.coroutines.withTimeoutOrNull(60000L) {
-                                        extractWithCobalt(url)
-                                    } ?: getFallbackResult(url)
-                                    val pThumb = extResult.thumbnailUrl.ifEmpty { previewThumbnailUrl ?: "" }
-                                    if (pThumb.isNotEmpty()) {
-                                        try {
-                                            withContext(Dispatchers.IO) {
-                                                context.imageLoader.execute(buildThumbnailRequest(context, pThumb))
-                                            }
-                                        } catch (_: Exception) {}
-                                    }
-                                    result = extResult
-                                    if (!extResult.success) {
-                                        MusicController.onExtractionFailed()
-                                    }
-                                } catch (e: Exception) {
-                                    val fb = getFallbackResult(url)
-                                    result = fb
-                                    if (!fb.success) {
-                                        MusicController.onExtractionFailed()
-                                    }
-                                } finally {
-                                    extractionProgress = 1.0f
-                                    kotlinx.coroutines.delay(400L)
-                                    isDownloading = false
-                                    extractionProgress = 0f
+                            try {
+                                val extResult = kotlinx.coroutines.withTimeoutOrNull(60000L) {
+                                    extractWithCobalt(url)
+                                } ?: getFallbackResult(url)
+                                val pThumb = extResult.thumbnailUrl.ifEmpty { previewThumbnailUrl ?: "" }
+                                if (pThumb.isNotEmpty()) {
+                                    try {
+                                        withContext(Dispatchers.IO) {
+                                            context.imageLoader.execute(buildThumbnailRequest(context, pThumb))
+                                        }
+                                    } catch (_: Exception) {}
                                 }
-                            }
-                        }
-                    },
-                    interactionSource = downloadInteractionSource,
-                    contentPadding = PaddingValues(0.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp)
-                        .shadow(
-                            elevation = downloadShadowElevation,
-                            shape = RoundedCornerShape(16.dp),
-                            ambientColor = downloadFillColor,
-                            spotColor = downloadFillColor
-                        )
-                        .neumorphic(isLightMode = !isDarkMode, cornerRadius = 16.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(if (isDarkMode) Color.Black.copy(alpha = 0.6f) else Color(0xFF0F172A))
-                        .border(
-                            1.dp,
-                            downloadBorderColor,
-                            RoundedCornerShape(16.dp)
-                        ),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color.Transparent,
-                        contentColor = downloadContentColor,
-                        disabledContainerColor = Color.Transparent,
-                        disabledContentColor = downloadContentColor
-                    ),
-                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
-                    enabled = !isDownloading
-                ) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        if (downloadFillFraction > 0f) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .fillMaxHeight(downloadFillFraction)
-                                    .align(Alignment.BottomCenter)
-                                    .background(downloadFillColor)
-                            )
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .zIndex(1f),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (isDownloading) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    color = downloadContentColor,
-                                    strokeWidth = 2.dp
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    "Extracting...",
-                                    fontWeight = FontWeight.Bold,
-                                    color = downloadContentColor,
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                            } else {
-                                Icon(
-                                    Icons.Filled.Download,
-                                    contentDescription = null,
-                                    tint = downloadContentColor
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    "Download Now",
-                                    fontWeight = FontWeight.Bold,
-                                    color = downloadContentColor,
-                                    style = MaterialTheme.typography.titleMedium
-                                )
+                                result = extResult
+                                if (!extResult.success) {
+                                    MusicController.onExtractionFailed()
+                                }
+                            } catch (e: Exception) {
+                                val fb = getFallbackResult(url)
+                                result = fb
+                                if (!fb.success) {
+                                    MusicController.onExtractionFailed()
+                                }
+                            } finally {
+                                extractionProgress = 1.0f
+                                kotlinx.coroutines.delay(400L)
+                                isDownloading = false
+                                extractionProgress = 0f
                             }
                         }
                     }
-                }
-
-                // Floating tooltip indicator sliding below the Download button on press/extraction
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .zIndex(5f)
-                        .graphicsLayer {
-                            alpha = tooltipProgress
-                            translationY = tooltipProgress * 14.dp.toPx()
-                        }
-                        .shadow(
-                            elevation = if (isDownloadActive) 6.dp else 0.dp,
-                            shape = RoundedCornerShape(8.dp),
-                            ambientColor = downloadFillColor,
-                            spotColor = downloadFillColor
-                        )
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(downloadFillColor)
-                        .padding(horizontal = 10.dp, vertical = 3.dp),
-                    contentAlignment = Alignment.Center
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .neumorphic(isLightMode = !isDarkMode, cornerRadius = 16.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (isDarkMode) Color.Black.copy(alpha = 0.6f) else Color(0xFF0F172A))
+                    .border(
+                        1.dp,
+                        if (isDarkMode) Color.White.copy(alpha = 0.2f) else Color(0xFF334155),
+                        RoundedCornerShape(16.dp)
+                    ),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color.Transparent,
+                    contentColor = Color.White,
+                    disabledContainerColor = Color.Transparent,
+                    disabledContentColor = Color.White
+                ),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
+                enabled = !isDownloading
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = tooltipText,
-                        color = if (isLightBrandFill) Color.Black else Color.White,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
+                    if (isDownloading) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            "Extracting...",
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    } else {
+                        Icon(Icons.Filled.Download, contentDescription = null, tint = Color.White)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            "Download Now",
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
                 }
             }
             
@@ -2343,16 +2404,14 @@ fun HomeScreen(
                     var selectedPlaylistTrack by remember(r) { mutableStateOf<SpotifyTrack?>(null) }
                     // Result UI
                     Box(
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(glassBg).border(1.dp, glassBorder, RoundedCornerShape(16.dp)).padding(16.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(glassBg)
+                            .border(1.dp, glassBorder, RoundedCornerShape(22.dp))
+                            .padding(16.dp)
                     ) {
                         Column {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.background(Color(0xFF22C55E).copy(alpha = 0.15f), RoundedCornerShape(8.dp)).padding(horizontal = 12.dp, vertical = 6.dp)) {
-                                Icon(Icons.Filled.CheckCircle, null, tint = Color(0xFF22C55E), modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Extraction Successful", color = Color(0xFF22C55E), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
-                            }
-                            Spacer(modifier = Modifier.height(16.dp))
-
                             val finalThumbnail = r.thumbnailUrl
                                 .ifEmpty { previewThumbnailUrl ?: "" }
                                 .ifEmpty { r.carouselItems.firstOrNull { !it.thumbnail.isNullOrEmpty() }?.thumbnail ?: "" }
@@ -2362,18 +2421,82 @@ fun HomeScreen(
                                         it.label.contains("Photo", true) || it.label.contains("Image", true)
                                     }?.url ?: ""
                                 }
-                            
+
                             val defaultAudioToPlay = if (!r.previewAudioUrl.isNullOrEmpty()) r.previewAudioUrl else {
                                 r.qualities.firstOrNull { q -> q.label.contains("MP3", true) || q.label.contains("Audio", true) }?.url
                             }
                             val activeAudioToPlay = if (r.isSpotify || r.mediaType == "audio") {
                                 selectedPlaylistTrack?.resolveUrl ?: selectedPlaylistTrack?.directAudioUrl ?: defaultAudioToPlay
                             } else null
+                            val previewVideoCandidate = remember(r) { findPreviewVideoCandidate(r) }
+                            val typeLabel = when {
+                                r.isSpotify && r.isPlaylist -> "Playlist"
+                                r.isSpotify -> "Spotify"
+                                r.mediaType.equals("audio", true) -> "Audio"
+                                r.carouselItems.isNotEmpty() -> "Carousel"
+                                previewVideoCandidate != null -> "Video"
+                                else -> "Media"
+                            }
+                            val typeIcon = when {
+                                r.isSpotify || r.mediaType.equals("audio", true) -> Icons.Filled.Audiotrack
+                                r.carouselItems.isNotEmpty() -> Icons.Filled.Collections
+                                previewVideoCandidate != null -> Icons.Filled.Videocam
+                                else -> Icons.Filled.Image
+                            }
+
+                            // Clean header row: status + media type chip
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(Color(0xFF22C55E).copy(alpha = 0.14f))
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Icon(Icons.Filled.CheckCircle, null, tint = Color(0xFF22C55E), modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text("Ready to Download", color = Color(0xFF22C55E), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(selectedPlatform.brandColor.copy(alpha = 0.14f))
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Icon(typeIcon, null, tint = selectedPlatform.brandColor, modifier = Modifier.size(13.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(typeLabel, color = textColor, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(14.dp))
 
                             if (activeAudioToPlay.isNullOrEmpty()) {
-                                if (finalThumbnail.isNotEmpty()) {
+                                if (previewVideoCandidate != null) {
+                                    InlineVideoPreviewPlayer(
+                                        videoUrl = previewVideoCandidate.url,
+                                        thumbnailUrl = finalThumbnail,
+                                        badgeLabel = previewVideoCandidate.badgeLabel,
+                                        accentColor = if (selectedPlatform == Platform.THREADS || selectedPlatform == Platform.X || selectedPlatform == Platform.TIKTOK) {
+                                            Color(0xFF10B981)
+                                        } else {
+                                            selectedPlatform.brandColor
+                                        },
+                                        isDarkMode = isDarkMode,
+                                        subTextColor = subTextColor
+                                    )
+                                    Spacer(modifier = Modifier.height(14.dp))
+                                } else if (finalThumbnail.isNotEmpty()) {
                                     Box(
-                                        modifier = Modifier.fillMaxWidth().aspectRatio(16f/9f).clip(RoundedCornerShape(12.dp)).background(if (isDarkMode) Color.DarkGray.copy(0.5f) else Color.LightGray.copy(0.5f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(16f / 9f)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(if (isDarkMode) Color.DarkGray.copy(0.5f) else Color.LightGray.copy(0.5f)),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         AuraThumbnailImage(
@@ -2388,7 +2511,7 @@ fun HomeScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .align(Alignment.TopEnd)
-                                                    .padding(8.dp)
+                                                    .padding(10.dp)
                                                     .background(if (r.isSpotify) Color(0xFF1DB954) else Color(0xFF3B82F6), RoundedCornerShape(20.dp))
                                                     .padding(horizontal = 10.dp, vertical = 4.dp)
                                             ) {
@@ -2405,15 +2528,30 @@ fun HomeScreen(
                                             }
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Spacer(modifier = Modifier.height(14.dp))
                                 }
 
-                                Text(text = r.title, color = textColor, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    text = r.title,
+                                    color = textColor,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                                 if (!r.artistName.isNullOrEmpty()) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(text = r.artistName, color = subTextColor, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Text(
+                                        text = r.artistName,
+                                        color = subTextColor,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
-                                Spacer(modifier = Modifier.height(16.dp))
+                                Spacer(modifier = Modifier.height(14.dp))
+                                HorizontalDivider(color = glassBorder.copy(alpha = 0.6f))
+                                Spacer(modifier = Modifier.height(14.dp))
                             } else {
                                 val expectedDurationStr = selectedPlaylistTrack?.durationStr ?: r.spotifyTracks.firstOrNull()?.durationStr
                                 val activeTitle = selectedPlaylistTrack?.name ?: r.title
@@ -2430,7 +2568,7 @@ fun HomeScreen(
 
                                     lyrics = r.lyrics
                                 )
-                                Spacer(modifier = Modifier.height(16.dp))
+                                Spacer(modifier = Modifier.height(14.dp))
                             }
 
                             if (r.isSpotify && r.spotifyTracks.isNotEmpty()) {
@@ -2570,13 +2708,40 @@ fun HomeScreen(
                             }
 
                             if (r.qualities.isNotEmpty()) {
-                                Text("Available Downloads:", color = subTextColor, style = MaterialTheme.typography.labelMedium)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Download Options",
+                                        color = textColor,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (isDarkMode) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f))
+                                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    ) {
+                                        Text(
+                                            text = "${r.qualities.size} ${if (r.qualities.size == 1) "format" else "formats"}",
+                                            color = subTextColor,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
                             } else if (r.carouselItems.isEmpty()) {
                                 Text("No downloads found for this link.", color = subTextColor, style = MaterialTheme.typography.labelMedium)
                             }
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
 
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                val isDarkBrandFill = selectedPlatform == Platform.THREADS || selectedPlatform == Platform.X || selectedPlatform == Platform.TIKTOK
+                                val isLightBrandFill = selectedPlatform == Platform.SNAPCHAT
+                                val downloadFillColor = if (isDarkBrandFill) Color(0xFF10B981) else selectedPlatform.brandColor
                                 r.qualities.forEach { q ->
                                     val isZip = q.label.contains("zip", true)
                                     val qInteractionSource = remember(q.url, q.label) { MutableInteractionSource() }
@@ -2967,12 +3132,13 @@ fun PlatformsScreen(isDarkMode: Boolean, onSelectPlatform: (Platform) -> Unit) {
 }
 
 @Composable
-fun SettingsScreen(isDarkMode: Boolean, onToggleDarkMode: () -> Unit, onNavigate: (String) -> Unit) {
+fun SettingsScreen(isDarkMode: Boolean, onToggleDarkMode: (Offset?) -> Unit, onNavigate: (String) -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val textColor = if (isDarkMode) Color.White else Color(0xFF0F172A)
     val subTextColor = if (isDarkMode) Color.White.copy(alpha = 0.65f) else Color(0xFF475569)
     val glassBg = if (isDarkMode) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.85f)
     val glassBorder = if (isDarkMode) Color.White.copy(alpha = 0.12f) else Color(0xFFE2E8F0)
+    var settingsToggleCenter by remember { mutableStateOf<Offset?>(null) }
 
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -2983,7 +3149,7 @@ fun SettingsScreen(isDarkMode: Boolean, onToggleDarkMode: () -> Unit, onNavigate
 
             Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = glassBg), shape = RoundedCornerShape(20.dp), border = androidx.compose.foundation.BorderStroke(1.dp, glassBorder)) {
                 Column {
-                    Row(modifier = Modifier.fillMaxWidth().clickable { onToggleDarkMode() }.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Row(modifier = Modifier.fillMaxWidth().clickable { onToggleDarkMode(settingsToggleCenter) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(if (isDarkMode) Icons.Filled.WbSunny else Icons.Filled.DarkMode, null, tint = if (isDarkMode) Color(0xFFFFD700) else Color(0xFF475569))
                             Spacer(modifier = Modifier.width(16.dp))
@@ -2992,7 +3158,18 @@ fun SettingsScreen(isDarkMode: Boolean, onToggleDarkMode: () -> Unit, onNavigate
                                 Text("Switch app theme interface", color = subTextColor, style = MaterialTheme.typography.bodySmall)
                             }
                         }
-                        Switch(checked = isDarkMode, onCheckedChange = { onToggleDarkMode() }, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Color(0xFF0066FF)))
+                        Switch(
+                            checked = isDarkMode,
+                            onCheckedChange = { onToggleDarkMode(settingsToggleCenter) },
+                            modifier = Modifier.onGloballyPositioned { coords ->
+                                val pos = coords.positionInRoot()
+                                settingsToggleCenter = Offset(
+                                    pos.x + coords.size.width / 2f,
+                                    pos.y + coords.size.height / 2f
+                                )
+                            },
+                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Color(0xFF0066FF))
+                        )
                     }
                     HorizontalDivider(color = glassBorder)
                     Row(modifier = Modifier.fillMaxWidth().clickable { 
@@ -4462,6 +4639,17 @@ object PreferencesHelper {
     private const val PREFS_NAME = "aura_prefs"
     private const val KEY_HISTORY = "history"
     private const val KEY_NOTIFICATIONS = "notifications"
+    private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
+
+    fun hasCompletedOnboarding(context: android.content.Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+        return prefs.getBoolean(KEY_ONBOARDING_COMPLETED, false)
+    }
+
+    fun setOnboardingCompleted(context: android.content.Context) {
+        context.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_ONBOARDING_COMPLETED, true).apply()
+    }
 
     fun getHistory(context: android.content.Context): List<org.json.JSONObject> {
         val prefs = context.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
@@ -4629,254 +4817,3 @@ fun resolveAndTriggerDownload(
         }
     }
 }
-
-@Composable
-fun WaterDownloadButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    text: String = "DOWNLOAD NOW",
-    subText: String? = null,
-    enabled: Boolean = true,
-    isLoading: Boolean = false,
-    loadingProgress: Float = 0f,
-    waterColor: Color = Color(0xFF00EEFF),
-    isDarkMode: Boolean = true,
-    height: androidx.compose.ui.unit.Dp = 56.dp,
-    shapeRadius: androidx.compose.ui.unit.Dp = 100.dp,
-    icon: ImageVector = Icons.Filled.Download
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.95f else 1.0f,
-        animationSpec = spring(dampingRatio = 0.4f, stiffness = Spring.StiffnessMedium),
-        label = "pressScale"
-    )
-
-    val infiniteTransition = rememberInfiniteTransition(label = "waterAnimation")
-    val wavePhase1 by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2 * Math.PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(2200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "wavePhase1"
-    )
-    val wavePhase2 by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2 * Math.PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(1500, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "wavePhase2"
-    )
-
-    var pressSurge by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(isPressed) {
-        if (isPressed) {
-            pressSurge = 1.0f
-        } else if (pressSurge > 0f) {
-            kotlinx.coroutines.delay(300)
-            pressSurge = 0f
-        }
-    }
-    val animatedSurge by animateFloatAsState(
-        targetValue = pressSurge,
-        animationSpec = spring(dampingRatio = 0.35f, stiffness = Spring.StiffnessLow),
-        label = "surge"
-    )
-
-    val targetWaterFill = if (isLoading) {
-        0.3f + (loadingProgress.coerceIn(0f, 1f) * 0.7f)
-    } else {
-        0.65f
-    }
-    val animatedWaterFill by animateFloatAsState(
-        targetValue = targetWaterFill,
-        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
-        label = "waterFill"
-    )
-
-    val shape = RoundedCornerShape(shapeRadius)
-    val borderGradient = Brush.linearGradient(
-        listOf(
-            Color.White.copy(alpha = if (isDarkMode) 0.5f else 0.7f),
-            Color.White.copy(alpha = if (isDarkMode) 0.15f else 0.3f),
-            waterColor.copy(alpha = 0.6f)
-        )
-    )
-
-    Box(
-        modifier = modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .height(height)
-            .shadow(
-                elevation = if (isPressed) 3.dp else 10.dp,
-                shape = shape,
-                ambientColor = waterColor,
-                spotColor = waterColor
-            )
-            .clip(shape)
-            .background(if (isDarkMode) Color(0x33FFFFFF) else Color(0x1A000000))
-            .border(1.5.dp, borderGradient, shape)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                enabled = enabled,
-                onClick = onClick
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val width = size.width
-            val heightPx = size.height
-            if (width <= 0 || heightPx <= 0) return@Canvas
-
-            val waterTopY = heightPx * (1f - animatedWaterFill)
-            val baseAmp = 6.dp.toPx() + (animatedSurge * 10.dp.toPx())
-            val freq1 = (2 * Math.PI / width).toFloat()
-            val freq2 = (2.5 * Math.PI / width).toFloat()
-
-            // Back wave layer
-            val pathBack = androidx.compose.ui.graphics.Path().apply {
-                moveTo(0f, waterTopY)
-                val steps = 50
-                for (i in 0..steps) {
-                    val x = (i.toFloat() / steps) * width
-                    val y = waterTopY + kotlin.math.sin(x * freq2 - wavePhase2).toFloat() * (baseAmp * 0.7f)
-                    if (i == 0) moveTo(x, y) else lineTo(x, y)
-                }
-                lineTo(width, heightPx)
-                lineTo(0f, heightPx)
-                close()
-            }
-            drawPath(
-                path = pathBack,
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        waterColor.copy(alpha = 0.45f),
-                        waterColor.copy(alpha = 0.25f)
-                    )
-                )
-            )
-
-            // Front main wave layer
-            val pathFront = androidx.compose.ui.graphics.Path().apply {
-                moveTo(0f, waterTopY)
-                val steps = 50
-                for (i in 0..steps) {
-                    val x = (i.toFloat() / steps) * width
-                    val y = waterTopY + kotlin.math.sin(x * freq1 + wavePhase1).toFloat() * baseAmp +
-                            kotlin.math.cos(x * freq1 * 0.5f - wavePhase2).toFloat() * (baseAmp * 0.3f)
-                    if (i == 0) moveTo(x, y) else lineTo(x, y)
-                }
-                lineTo(width, heightPx)
-                lineTo(0f, heightPx)
-                close()
-            }
-
-            drawPath(
-                path = pathFront,
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        waterColor.copy(alpha = 0.85f),
-                        waterColor.copy(alpha = 0.95f),
-                        Color(0xFF003B63)
-                    )
-                )
-            )
-
-            // Glint highlight along top wave edge
-            val glintPath = androidx.compose.ui.graphics.Path().apply {
-                val steps = 50
-                for (i in 0..steps) {
-                    val x = (i.toFloat() / steps) * width
-                    val y = waterTopY + kotlin.math.sin(x * freq1 + wavePhase1).toFloat() * baseAmp +
-                            kotlin.math.cos(x * freq1 * 0.5f - wavePhase2).toFloat() * (baseAmp * 0.3f)
-                    if (i == 0) moveTo(x, y) else lineTo(x, y)
-                }
-            }
-            drawPath(
-                path = glintPath,
-                color = Color.White.copy(alpha = 0.8f),
-                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx())
-            )
-        }
-
-        // Button Content
-        Row(
-            modifier = Modifier.padding(horizontal = 20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            if (isLoading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    color = Color.White,
-                    strokeWidth = 2.5.dp
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = "EXTRACTING...",
-                    color = Color.White,
-                    fontWeight = FontWeight.Black,
-                    fontSize = 15.sp,
-                    letterSpacing = 0.5.sp,
-                    style = TextStyle(
-                        shadow = androidx.compose.ui.graphics.Shadow(
-                            color = Color.Black.copy(alpha = 0.5f),
-                            blurRadius = 4f,
-                            offset = androidx.compose.ui.geometry.Offset(0f, 2f)
-                        )
-                    )
-                )
-            } else {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(22.dp)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = text.uppercase(),
-                        color = Color.White,
-                        fontWeight = FontWeight.Black,
-                        fontSize = 16.sp,
-                        letterSpacing = 1.sp,
-                        style = TextStyle(
-                            shadow = androidx.compose.ui.graphics.Shadow(
-                                color = Color.Black.copy(alpha = 0.5f),
-                                blurRadius = 4f,
-                                offset = androidx.compose.ui.geometry.Offset(0f, 2f)
-                            )
-                        )
-                    )
-                    if (!subText.isNullOrEmpty()) {
-                        Text(
-                            text = subText,
-                            color = Color.White.copy(alpha = 0.9f),
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            style = TextStyle(
-                                shadow = androidx.compose.ui.graphics.Shadow(
-                                    color = Color.Black.copy(alpha = 0.4f),
-                                    blurRadius = 2f,
-                                    offset = androidx.compose.ui.geometry.Offset(0f, 1f)
-                                )
-                            )
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-

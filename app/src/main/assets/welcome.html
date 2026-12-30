@@ -1,0 +1,1282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SaveFlow — 4K HD Video Downloader</title>
+  <style>
+    /* =========================================================================
+       1. SHINY BUTTON CUSTOM PROPERTIES (@hyperiux)
+       ========================================================================= */
+    @property --gradient-angle {
+      syntax: "<angle>";
+      initial-value: 0deg;
+      inherits: false;
+    }
+
+    @property --gradient-angle-offset {
+      syntax: "<angle>";
+      initial-value: 0deg;
+      inherits: false;
+    }
+
+    @property --gradient-percent {
+      syntax: "<percentage>";
+      initial-value: 5%;
+      inherits: false;
+    }
+
+    @property --gradient-shine {
+      syntax: "<color>";
+      initial-value: white;
+      inherits: false;
+    }
+
+    /* =========================================================================
+       2. GLOBAL RESET & BASE VIEWPORT
+       ========================================================================= */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      min-height: 100%;
+      background: #070709;
+      color: #f5f5f7;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", sans-serif;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    .viewport {
+      min-height: 100dvh;
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      background: radial-gradient(circle at 50% 25%, #16161a 0%, #070709 62%);
+    }
+
+    /* =========================================================================
+       3. APP SHELL — 3 STRICT DIRECT VERTICAL FLEX REGIONS
+       ========================================================================= */
+    .app-shell {
+      position: relative;
+      width: 100%;
+      max-width: 420px;
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      background: linear-gradient(180deg, #0b0b0d 0%, #0d0d10 45%, #09090b 100%);
+      overflow: hidden;
+      padding: 28px 22px 24px;
+    }
+
+    @media (min-width: 520px) {
+      .viewport {
+        padding: 24px 16px;
+      }
+
+      .app-shell {
+        border-radius: 36px;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        box-shadow: 0 32px 90px rgba(0, 0, 0, 0.65);
+        min-height: auto;
+        height: min(860px, calc(100dvh - 48px));
+      }
+    }
+
+    @media (max-height: 700px) {
+      .app-shell {
+        padding: 18px 18px 18px;
+      }
+
+      .stage-region {
+        min-height: 255px !important;
+        max-height: 290px !important;
+      }
+
+      .carousel-stage {
+        height: 255px !important;
+      }
+
+      .copy-region {
+        padding: 4px 4px 12px !important;
+        gap: 8px !important;
+      }
+
+      .action-region {
+        gap: 11px !important;
+      }
+    }
+
+    /* Region 1: Carousel Stage */
+    .stage-region {
+      flex: 1 1 auto;
+      min-height: 295px;
+      max-height: 360px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      width: 100%;
+      overflow: visible;
+    }
+
+    /* Soft ambient radial glow behind center card (pure CSS, zero blur filter) */
+    .ambient-glow {
+      position: absolute;
+      width: 340px;
+      height: 340px;
+      left: 50%;
+      top: 50%;
+      transform: translate3d(-50%, -50%, 0);
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(225, 48, 108, 0.22) 0%, rgba(225, 48, 108, 0.06) 44%, transparent 70%);
+      pointer-events: none;
+      z-index: 0;
+      transition: background 0.45s ease;
+    }
+
+    .carousel-stage {
+      position: relative;
+      width: 100%;
+      height: 290px;
+      touch-action: pan-y;
+      user-select: none;
+      -webkit-user-select: none;
+      cursor: grab;
+      z-index: 2;
+    }
+
+    .carousel-stage:active {
+      cursor: grabbing;
+    }
+
+    /* =========================================================================
+       4. FANNED CARDS & CONCENTRIC MATTE-BLACK MICRO-DOT WELL
+       ========================================================================= */
+    .card {
+      width: 196px;
+      height: 248px;
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      margin-left: -98px;
+      margin-top: -124px;
+      transform-origin: center center;
+      will-change: transform, opacity;
+      backface-visibility: hidden;
+      -webkit-backface-visibility: hidden;
+      border-radius: 30px;
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      background: linear-gradient(
+        180deg,
+        rgba(38, 38, 44, 0.98) 0%,
+        rgba(28, 28, 32, 0.98) 54%,
+        rgba(92, 94, 104, 0.92) 74%,
+        rgba(118, 120, 130, 0.88) 100%
+      );
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      box-shadow:
+        0 22px 50px rgba(0, 0, 0, 0.7),
+        inset 0 1px 0 rgba(255, 255, 255, 0.26);
+      cursor: pointer;
+    }
+
+    /* Subtle frosted metallic highlight on lower glass band */
+    .card::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 92px;
+      background: linear-gradient(
+        180deg,
+        rgba(255, 255, 255, 0.14) 0%,
+        rgba(255, 255, 255, 0.04) 45%,
+        rgba(0, 0, 0, 0.18) 100%
+      );
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    /* Inner Matte-Black Micro-Dot Recessed Box (Concentric: 30px - 6px = 24px) */
+    .card-well {
+      position: relative;
+      z-index: 1;
+      flex: 0 0 164px;
+      width: 100%;
+      border-radius: 24px;
+      background-color: #0e0e11;
+      background-image: radial-gradient(rgba(255, 255, 255, 0.085) 0.75px, transparent 0.85px);
+      background-size: 5px 5px;
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      border-bottom-color: rgba(255, 255, 255, 0.22);
+      box-shadow:
+        inset 0 2px 10px rgba(0, 0, 0, 0.85),
+        inset 0 -1px 0 rgba(255, 255, 255, 0.14);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    /* Per-platform subtle radial inner ambient glow */
+    .well-glow {
+      position: absolute;
+      width: 124px;
+      height: 124px;
+      left: 50%;
+      top: 52%;
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+      opacity: 0.42;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    /* Top-left download arrow badge concentrically aligned inside 24px well */
+    .card-badge {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      width: 30px;
+      height: 30px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: rgba(255, 255, 255, 0.85);
+      z-index: 2;
+      pointer-events: none;
+    }
+
+    /* Crisp Glossy Social Media SVG Container */
+    .social-icon {
+      position: relative;
+      z-index: 1;
+      width: 78px;
+      height: 78px;
+      transform: translateY(3px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .social-icon svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /* Card Bottom Meta Text */
+    .card-meta {
+      flex: 1 1 auto;
+      position: relative;
+      z-index: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 6px 10px 8px;
+      gap: 3px;
+    }
+
+    .card-handle {
+      font-size: 14px;
+      font-weight: 650;
+      color: #ffffff;
+      letter-spacing: -0.015em;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+      line-height: 1.2;
+    }
+
+    .card-desc {
+      font-size: 11px;
+      font-weight: 450;
+      color: rgba(255, 255, 255, 0.82);
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+      line-height: 1.25;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+
+    /* =========================================================================
+       5. REGION 2: COPY REGION (BADGE, HEADLINE, SUBTITLE)
+       ========================================================================= */
+    .copy-region {
+      flex: 0 0 auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 10px;
+      padding: 8px 4px 18px;
+      position: relative;
+      z-index: 20;
+    }
+
+    .badge-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      margin-bottom: 4px;
+    }
+
+    .badge-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: linear-gradient(135deg, #f3dfd3 0%, #dfc2b8 100%);
+      color: #161414;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+      line-height: 1.2;
+    }
+
+    .badge-label {
+      font-size: 13px;
+      font-weight: 600;
+      color: #ffffff;
+    }
+
+    .headline {
+      font-size: clamp(28px, 7.6vw, 33px);
+      font-weight: 650;
+      line-height: 1.12;
+      letter-spacing: -0.028em;
+      color: #ffffff;
+    }
+
+    .headline .dot {
+      color: rgba(255, 255, 255, 0.48);
+    }
+
+    .subtitle {
+      font-size: 14px;
+      font-weight: 400;
+      line-height: 1.45;
+      color: rgba(255, 255, 255, 0.56);
+      max-width: 290px;
+    }
+
+    /* =========================================================================
+       6. REGION 3: ACTION REGION (FEATURE CARD, SHINY BUTTON, FOOTER)
+       ========================================================================= */
+    .action-region {
+      flex: 0 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      width: 100%;
+      position: relative;
+      z-index: 20;
+    }
+
+    .feature-card {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 15px 18px;
+      border-radius: 20px;
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .feature-left {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      text-align: left;
+    }
+
+    .feature-title {
+      font-size: 15px;
+      font-weight: 600;
+      color: #ffffff;
+      line-height: 1.2;
+    }
+
+    .feature-sub {
+      font-size: 12.5px;
+      color: rgba(255, 255, 255, 0.52);
+      line-height: 1.25;
+    }
+
+    .feature-right {
+      flex: 0 0 auto;
+      font-size: 15px;
+      font-weight: 600;
+      color: #ffffff;
+      white-space: nowrap;
+    }
+
+    .feature-right .muted {
+      color: rgba(255, 255, 255, 0.48);
+      font-weight: 500;
+    }
+
+    /* Exact @hyperiux Shiny Button */
+    .shiny-btn {
+      --gleam-base: #000000;
+      --gleam-inset: #1a1818;
+      --gleam-label: #ffffff;
+      --gleam-accent: #ff5f00;
+      --gleam-accent-soft: #ff9253;
+      --animation: gleam-angle linear infinite;
+      --duration: 3s;
+      --shadow-size: 2px;
+      --transition: 0.8s cubic-bezier(0.25, 1, 0.5, 1);
+
+      isolation: isolate;
+      position: relative;
+      overflow: hidden;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      height: 58px;
+      flex: 0 0 58px;
+      padding: 0 2rem;
+      font-family: inherit;
+      font-size: 1.0625rem;
+      line-height: 1.2;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      border: 1px solid transparent;
+      border-radius: 32px;
+      color: var(--gleam-label);
+      outline: none;
+      -webkit-appearance: none;
+      appearance: none;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      background:
+        linear-gradient(var(--gleam-base), var(--gleam-base)) padding-box,
+        conic-gradient(
+          from calc(var(--gradient-angle) - var(--gradient-angle-offset)),
+          transparent,
+          var(--gleam-accent) var(--gradient-percent),
+          var(--gradient-shine) calc(var(--gradient-percent) * 2),
+          var(--gradient-accent-end, var(--gleam-accent)) calc(var(--gradient-percent) * 3),
+          transparent calc(var(--gradient-percent) * 4)
+        ) border-box;
+      box-shadow: inset 0 0 0 1px var(--gleam-inset);
+      transition: var(--transition);
+      transition-property:
+        --gradient-angle-offset,
+        --gradient-percent,
+        --gradient-shine;
+    }
+
+    .shiny-btn::before,
+    .shiny-btn::after,
+    .shiny-btn span::before {
+      content: "";
+      pointer-events: none;
+      position: absolute;
+      inset-inline-start: 50%;
+      inset-block-start: 50%;
+      translate: -50% -50%;
+      z-index: -1;
+    }
+
+    .shiny-btn:focus,
+    .shiny-btn:focus-visible,
+    .shiny-btn:active {
+      outline: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .shiny-btn:active {
+      transform: translateY(1px);
+    }
+
+    .shiny-btn::before {
+      width: calc(100% - 6px);
+      height: calc(100% - 6px);
+      background: radial-gradient(
+        circle at 2px 2px,
+        white 0.5px,
+        transparent 0
+      ) padding-box;
+      background-size: 4px 4px;
+      background-repeat: space;
+      -webkit-mask-image: conic-gradient(
+        from calc(var(--gradient-angle) + 45deg),
+        black,
+        transparent 10% 90%,
+        black
+      );
+      mask-image: conic-gradient(
+        from calc(var(--gradient-angle) + 45deg),
+        black,
+        transparent 10% 90%,
+        black
+      );
+      border-radius: inherit;
+      opacity: 0.4;
+      z-index: -1;
+    }
+
+    .shiny-btn::after {
+      --animation: gleam-shimmer linear infinite;
+      width: 100%;
+      aspect-ratio: 1;
+      background: linear-gradient(
+        -50deg,
+        transparent,
+        var(--gleam-accent),
+        transparent
+      );
+      -webkit-mask-image: radial-gradient(circle at bottom, transparent 40%, black);
+      mask-image: radial-gradient(circle at bottom, transparent 40%, black);
+      opacity: 0.6;
+    }
+
+    .shiny-btn span {
+      position: relative;
+      z-index: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      height: 100%;
+    }
+
+    .shiny-btn span::before {
+      width: calc(100% + 1rem);
+      height: calc(100% + 1rem);
+      box-shadow: inset 0 -1ex 2rem 4px var(--gleam-accent);
+      opacity: 0;
+      transition: opacity var(--transition);
+      animation: calc(var(--duration) * 1.5) gleam-breathe linear infinite;
+    }
+
+    .shiny-btn,
+    .shiny-btn::before,
+    .shiny-btn::after {
+      animation:
+        var(--animation) var(--duration),
+        var(--animation) calc(var(--duration) / 0.4) reverse paused;
+      animation-composition: add;
+    }
+
+    .shiny-btn:is(:hover, :focus-visible) {
+      --gradient-percent: 20%;
+      --gradient-angle-offset: 95deg;
+      --gradient-shine: var(--gleam-accent-soft);
+    }
+
+    .shiny-btn:is(:hover, :focus-visible),
+    .shiny-btn:is(:hover, :focus-visible)::before,
+    .shiny-btn:is(:hover, :focus-visible)::after {
+      animation-play-state: running;
+    }
+
+    .shiny-btn:is(:hover, :focus-visible) span::before {
+      opacity: 1;
+    }
+
+    @keyframes gleam-angle {
+      to {
+        --gradient-angle: 360deg;
+      }
+    }
+
+    @keyframes gleam-shimmer {
+      to {
+        rotate: 360deg;
+      }
+    }
+
+    @keyframes gleam-breathe {
+      from,
+      to {
+        scale: 1;
+      }
+      50% {
+        scale: 1.2;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .shiny-btn,
+      .shiny-btn::before,
+      .shiny-btn::after,
+      .shiny-btn span::before {
+        animation: none !important;
+      }
+
+      .shiny-btn:is(:hover, :focus-visible),
+      .shiny-btn:is(:hover, :focus-visible)::before,
+      .shiny-btn:is(:hover, :focus-visible)::after {
+        animation-play-state: paused !important;
+      }
+
+      .shiny-btn:is(:hover, :focus-visible) span::before {
+        opacity: 0;
+      }
+
+      .shiny-btn {
+        transition: none;
+      }
+    }
+
+    /* Legal Footer Links */
+    .legal-footer {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      padding-top: 2px;
+      font-size: 12.5px;
+      color: rgba(255, 255, 255, 0.46);
+    }
+
+    .legal-footer a {
+      color: inherit;
+      text-decoration: none;
+      transition: color 0.2s ease;
+    }
+
+    .legal-footer a:hover,
+    .legal-footer a:focus-visible {
+      color: #ffffff;
+    }
+
+    .legal-footer .divider {
+      width: 1px;
+      height: 12px;
+      background: rgba(255, 255, 255, 0.22);
+    }
+
+    /* Non-intrusive Toast Notification */
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 24px;
+      transform: translate3d(-50%, 16px, 0);
+      opacity: 0;
+      pointer-events: none;
+      z-index: 100;
+      padding: 11px 18px;
+      border-radius: 999px;
+      background: rgba(24, 24, 28, 0.96);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #f5f5f7;
+      font-size: 13px;
+      font-weight: 500;
+      white-space: nowrap;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+      transition: opacity 0.25s ease, transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .toast.is-visible {
+      opacity: 1;
+      transform: translate3d(-50%, 0, 0);
+    }
+  </style>
+</head>
+<body>
+  <div class="viewport">
+    <main class="app-shell">
+
+      <!-- Region 1: Interactive Fanned Social Media Card Carousel -->
+      <section class="stage-region" aria-label="Supported social media platforms">
+        <div class="ambient-glow" id="ambientGlow" aria-hidden="true"></div>
+        <div class="carousel-stage" id="carouselStage" role="region" aria-roledescription="carousel"></div>
+      </section>
+
+      <!-- Region 2: Copy Region (Badge, Headline, Subtitle) -->
+      <section class="copy-region">
+        <div class="badge-row">
+          <span class="badge-pill">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z" />
+            </svg>
+            4K HD
+          </span>
+          <span class="badge-label">Downloader</span>
+        </div>
+
+        <h1 class="headline">
+          Save Videos<br />
+          Without Limits<span class="dot">.</span>
+        </h1>
+
+        <p class="subtitle">Download videos, reels, and shorts in HD.</p>
+      </section>
+
+      <!-- Region 3: Action Region (Strictly 3 Sibling Elements) -->
+      <section class="action-region">
+        <div class="feature-card">
+          <div class="feature-left">
+            <span class="feature-title">All Platforms</span>
+            <span class="feature-sub">Fast downloads from 6+ apps</span>
+          </div>
+          <div class="feature-right">100% <span class="muted">/Free</span></div>
+        </div>
+
+        <button type="button" class="shiny-btn" id="getStartedBtn" aria-label="Get Started">
+          <span>Get Started</span>
+        </button>
+
+        <footer class="legal-footer">
+          <a href="#terms" id="termsLink">Terms of use</a>
+          <span class="divider" aria-hidden="true"></span>
+          <a href="#privacy" id="privacyLink">Privacy policy</a>
+        </footer>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- Fixed Toast Notification (never affects flow layout) -->
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      /* -----------------------------------------------------------------------
+         1. SOCIAL MEDIA PLATFORMS (GLOSSY CUSTOM SVGs — ZERO BOT SVGs)
+         ----------------------------------------------------------------------- */
+      const PLATFORMS = [
+        {
+          id: 'instagram',
+          handle: '@Instagram',
+          desc: 'Reels, Stories & Posts',
+          accent: 'radial-gradient(circle, rgba(225, 48, 108, 0.72) 0%, rgba(131, 58, 180, 0.25) 55%, transparent 75%)',
+          ambient: 'radial-gradient(circle, rgba(225, 48, 108, 0.22) 0%, rgba(225, 48, 108, 0.06) 44%, transparent 70%)',
+          svg: `
+            <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <defs>
+                <radialGradient id="ig-g" cx="26%" cy="94%" r="108%">
+                  <stop offset="0%" stop-color="#ffd55c" />
+                  <stop offset="28%" stop-color="#f97316" />
+                  <stop offset="58%" stop-color="#e1306c" />
+                  <stop offset="86%" stop-color="#833ab4" />
+                  <stop offset="100%" stop-color="#4c35de" />
+                </radialGradient>
+                <linearGradient id="ig-sheen" x1="0%" y1="0%" x2="0%" y2="55%">
+                  <stop offset="0%" stop-color="#ffffff" stop-opacity="0.35" />
+                  <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+                </linearGradient>
+              </defs>
+              <rect x="6" y="6" width="88" height="88" rx="26" fill="url(#ig-g)" />
+              <rect x="6" y="6" width="88" height="88" rx="26" fill="url(#ig-sheen)" />
+              <rect x="6.75" y="6.75" width="86.5" height="86.5" rx="25.25" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="1.3" />
+              <rect x="26" y="26" width="48" height="48" rx="14" fill="none" stroke="#ffffff" stroke-width="5" />
+              <circle cx="50" cy="50" r="11.5" fill="none" stroke="#ffffff" stroke-width="5" />
+              <circle cx="63.5" cy="36.5" r="3.2" fill="#ffffff" />
+            </svg>
+          `,
+        },
+        {
+          id: 'tiktok',
+          handle: '@TikTok',
+          desc: 'No Watermark HD Video',
+          accent: 'radial-gradient(circle, rgba(37, 244, 238, 0.55) 0%, rgba(254, 44, 85, 0.32) 55%, transparent 75%)',
+          ambient: 'radial-gradient(circle, rgba(37, 244, 238, 0.2) 0%, rgba(254, 44, 85, 0.06) 44%, transparent 70%)',
+          svg: `
+            <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <defs>
+                <linearGradient id="tt-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#272a35" />
+                  <stop offset="100%" stop-color="#111218" />
+                </linearGradient>
+                <linearGradient id="tt-rim" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#25f4ee" />
+                  <stop offset="50%" stop-color="rgba(255,255,255,0.4)" />
+                  <stop offset="100%" stop-color="#fe2c55" />
+                </linearGradient>
+              </defs>
+              <rect x="6" y="6" width="88" height="88" rx="26" fill="url(#tt-bg)" />
+              <rect x="6.75" y="6.75" width="86.5" height="86.5" rx="25.25" fill="none" stroke="url(#tt-rim)" stroke-width="1.8" />
+              <path d="M54 24h7.8c.6 6 4.2 10.3 10.4 11.2v8c-4-.1-7.4-1.3-10.4-3.4v16.3c0 9.6-7.8 17.4-17.4 17.4S27 65.7 27 56.1c0-9.6 7.8-17.4 17.4-17.4 1 0 1.9.1 2.7.2v8.5c-.9-.3-1.8-.4-2.7-.4-5 0-9.1 4.1-9.1 9.1s4.1 9.1 9.1 9.1 9.6-4 9.6-9.2V24z" fill="#25f4ee" transform="translate(-2.2, -1.8)" />
+              <path d="M54 24h7.8c.6 6 4.2 10.3 10.4 11.2v8c-4-.1-7.4-1.3-10.4-3.4v16.3c0 9.6-7.8 17.4-17.4 17.4S27 65.7 27 56.1c0-9.6 7.8-17.4 17.4-17.4 1 0 1.9.1 2.7.2v8.5c-.9-.3-1.8-.4-2.7-.4-5 0-9.1 4.1-9.1 9.1s4.1 9.1 9.1 9.1 9.6-4 9.6-9.2V24z" fill="#fe2c55" transform="translate(2.2, 1.8)" />
+              <path d="M54 24h7.8c.6 6 4.2 10.3 10.4 11.2v8c-4-.1-7.4-1.3-10.4-3.4v16.3c0 9.6-7.8 17.4-17.4 17.4S27 65.7 27 56.1c0-9.6 7.8-17.4 17.4-17.4 1 0 1.9.1 2.7.2v8.5c-.9-.3-1.8-.4-2.7-.4-5 0-9.1 4.1-9.1 9.1s4.1 9.1 9.1 9.1 9.6-4 9.6-9.2V24z" fill="#ffffff" />
+            </svg>
+          `,
+        },
+        {
+          id: 'youtube',
+          handle: '@YouTube',
+          desc: '4K Video & Shorts',
+          accent: 'radial-gradient(circle, rgba(255, 20, 50, 0.72) 0%, rgba(160, 0, 24, 0.25) 55%, transparent 75%)',
+          ambient: 'radial-gradient(circle, rgba(255, 0, 51, 0.22) 0%, rgba(255, 0, 51, 0.06) 44%, transparent 70%)',
+          svg: `
+            <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <defs>
+                <linearGradient id="yt-bg" x1="15%" y1="10%" x2="85%" y2="95%">
+                  <stop offset="0%" stop-color="#ff304f" />
+                  <stop offset="52%" stop-color="#e60023" />
+                  <stop offset="100%" stop-color="#8c0015" />
+                </linearGradient>
+                <linearGradient id="yt-sheen" x1="0%" y1="0%" x2="0%" y2="55%">
+                  <stop offset="0%" stop-color="#ffffff" stop-opacity="0.32" />
+                  <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+                </linearGradient>
+              </defs>
+              <rect x="6" y="6" width="88" height="88" rx="26" fill="url(#yt-bg)" />
+              <rect x="6" y="6" width="88" height="88" rx="26" fill="url(#yt-sheen)" />
+              <rect x="6.75" y="6.75" width="86.5" height="86.5" rx="25.25" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="1.3" />
+              <rect x="21" y="31" width="58" height="38" rx="11" fill="#ffffff" />
+              <polygon points="45,41 45,59 61,50" fill="#e60023" />
+            </svg>
+          `,
+        },
+        {
+          id: 'x',
+          handle: '@X',
+          desc: 'Clips, GIFs & Media',
+          accent: 'radial-gradient(circle, rgba(203, 213, 225, 0.55) 0%, rgba(100, 116, 139, 0.25) 55%, transparent 75%)',
+          ambient: 'radial-gradient(circle, rgba(148, 163, 184, 0.2) 0%, rgba(148, 163, 184, 0.05) 44%, transparent 70%)',
+          svg: `
+            <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <defs>
+                <linearGradient id="x-bg" x1="15%" y1="8%" x2="85%" y2="95%">
+                  <stop offset="0%" stop-color="#474d5d" />
+                  <stop offset="48%" stop-color="#222530" />
+                  <stop offset="100%" stop-color="#12141a" />
+                </linearGradient>
+                <linearGradient id="x-sheen" x1="0%" y1="0%" x2="0%" y2="55%">
+                  <stop offset="0%" stop-color="#ffffff" stop-opacity="0.28" />
+                  <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+                </linearGradient>
+              </defs>
+              <rect x="6" y="6" width="88" height="88" rx="26" fill="url(#x-bg)" />
+              <rect x="6" y="6" width="88" height="88" rx="26" fill="url(#x-sheen)" />
+              <rect x="6.75" y="6.75" width="86.5" height="86.5" rx="25.25" fill="none" stroke="rgba(255,255,255,0.34)" stroke-width="1.5" />
+              <path d="M54.3 46.2L71.2 27h-4L52.5 43.7 40.9 27H27.4l17.7 25.8L27.4 73h4l15.4-18L59.1 73h13.5L54.3 46.2zm-5.5 6.4l-1.8-2.6L32.8 30h6.1l11.5 16.4 1.8 2.6 14.9 21.3H61L48.8 52.6z" fill="#ffffff" />
+            </svg>
+          `,
+        },
+        {
+          id: 'facebook',
+          handle: '@Facebook',
+          desc: 'Watch Reels & Videos',
+          accent: 'radial-gradient(circle, rgba(24, 119, 242, 0.72) 0%, rgba(11, 70, 168, 0.25) 55%, transparent 75%)',
+          ambient: 'radial-gradient(circle, rgba(24, 119, 242, 0.22) 0%, rgba(24, 119, 242, 0.06) 44%, transparent 70%)',
+          svg: `
+            <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <defs>
+                <linearGradient id="fb-bg" x1="20%" y1="8%" x2="85%" y2="95%">
+                  <stop offset="0%" stop-color="#3b9aff" />
+                  <stop offset="50%" stop-color="#1877f2" />
+                  <stop offset="100%" stop-color="#0b46a8" />
+                </linearGradient>
+                <linearGradient id="fb-sheen" x1="0%" y1="0%" x2="0%" y2="55%">
+                  <stop offset="0%" stop-color="#ffffff" stop-opacity="0.32" />
+                  <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+                </linearGradient>
+              </defs>
+              <rect x="6" y="6" width="88" height="88" rx="26" fill="url(#fb-bg)" />
+              <rect x="6" y="6" width="88" height="88" rx="26" fill="url(#fb-sheen)" />
+              <rect x="6.75" y="6.75" width="86.5" height="86.5" rx="25.25" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="1.3" />
+              <path d="M63.2 54l1.7-11.1H54.2v-7.2c0-3 1.5-6 6.2-6h4.9v-9.5s-4.4-.7-8.6-.7c-8.7 0-14.5 5.3-14.5 14.9v8.5h-9.7V54h9.7v27h12V54h9z" fill="#ffffff" />
+            </svg>
+          `,
+        },
+        {
+          id: 'pinterest',
+          handle: '@Pinterest',
+          desc: 'HD Pins & Video Ideas',
+          accent: 'radial-gradient(circle, rgba(230, 0, 35, 0.72) 0%, rgba(122, 7, 21, 0.25) 55%, transparent 75%)',
+          ambient: 'radial-gradient(circle, rgba(230, 0, 35, 0.2) 0%, rgba(230, 0, 35, 0.06) 44%, transparent 70%)',
+          svg: `
+            <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <defs>
+                <radialGradient id="pin-bg" cx="35%" cy="28%" r="78%">
+                  <stop offset="0%" stop-color="#ff4b4b" />
+                  <stop offset="50%" stop-color="#e60023" />
+                  <stop offset="100%" stop-color="#7a0715" />
+                </radialGradient>
+                <linearGradient id="pin-sheen" x1="0%" y1="0%" x2="0%" y2="55%">
+                  <stop offset="0%" stop-color="#ffffff" stop-opacity="0.3" />
+                  <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+                </linearGradient>
+              </defs>
+              <rect x="6" y="6" width="88" height="88" rx="26" fill="url(#pin-bg)" />
+              <rect x="6" y="6" width="88" height="88" rx="26" fill="url(#pin-sheen)" />
+              <rect x="6.75" y="6.75" width="86.5" height="86.5" rx="25.25" fill="none" stroke="rgba(255,255,255,0.26)" stroke-width="1.3" />
+              <path d="M50.5 22C35.7 22 27.5 31.9 27.5 42.6c0 5 2.7 11.3 7 13.3.6.3 1 .2 1.2-.4.1-.5.7-2.9 1-4 .1-.4 0-.6-.3-1-1.4-1.7-2.5-4.8-2.5-7.7 0-7.5 5.7-14.7 15.3-14.7 8.3 0 14.1 5.7 14.1 13.8 0 9.2-4.6 15.6-10.6 15.6-3.3 0-5.8-2.8-5-6.1 1-4 2.8-8.4 2.8-11.3 0-2.6-1.4-4.8-4.3-4.8-3.4 0-6.1 3.5-6.1 8.3 0 3.1 1 5 1 5s-3.4 14.6-4.1 17.3c-1.1 4.6-.1 11.2 0 11.8.1.4.5.5.7.2.4-.5 4.8-5.9 6-10.9.5-1.7 2.2-8.5 2.2-8.5 1.2 2.2 4.6 4.1 8.3 4.1 10.9 0 18.7-10 18.7-22.4C72.9 30.5 63.5 22 50.5 22z" fill="#ffffff" />
+            </svg>
+          `,
+        },
+      ];
+
+      /* -----------------------------------------------------------------------
+         2. DOM & SPRING STATE
+         ----------------------------------------------------------------------- */
+      const stage = document.getElementById('carouselStage');
+      const ambientGlow = document.getElementById('ambientGlow');
+      const toast = document.getElementById('toast');
+      const getStartedBtn = document.getElementById('getStartedBtn');
+      const total = PLATFORMS.length;
+
+      let spread = 116;
+      let dragSensitivity = 180;
+
+      let targetIndex = 0;
+      let position = 0;
+      let velocity = 0;
+
+      let isDragging = false;
+      let activePointerId = null;
+      let startX = 0;
+      let startY = 0;
+      let lastX = 0;
+      let lastTime = 0;
+      let smoothedVelPx = 0;
+      let dragDeltaX = 0;
+      let moved = false;
+
+      let rafId = null;
+      let lastFrameTime = 0;
+      let toastTimer = null;
+      let wheelCooldown = false;
+      let cardNodes = [];
+
+      /* -----------------------------------------------------------------------
+         3. BUILD CARDS
+         ----------------------------------------------------------------------- */
+      function buildCards() {
+        stage.innerHTML = '';
+        cardNodes = PLATFORMS.map((p, idx) => {
+          const el = document.createElement('article');
+          el.className = 'card';
+          el.setAttribute('aria-label', `${p.handle} — ${p.desc}`);
+
+          el.innerHTML = `
+            <div class="card-well">
+              <div class="well-glow" style="background: ${p.accent};"></div>
+              <div class="card-badge" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 4v11"></path>
+                  <path d="M7.5 10.5L12 15l4.5-4.5"></path>
+                  <path d="M5 19h14"></path>
+                </svg>
+              </div>
+              <div class="social-icon">${p.svg}</div>
+            </div>
+            <div class="card-meta">
+              <span class="card-handle">${p.handle}</span>
+              <span class="card-desc">${p.desc}</span>
+            </div>
+          `;
+
+          el.addEventListener('click', () => {
+            if (moved) return;
+            const d = wrappedOffset(idx, Math.round(targetIndex));
+            if (d !== 0) {
+              targetIndex += d;
+              updateAmbient();
+              wake();
+            }
+          });
+
+          stage.appendChild(el);
+          return { el, lastZ: -999, lastPE: '' };
+        });
+      }
+
+      /* -----------------------------------------------------------------------
+         4. MATH & GPU-ONLY FANNED RENDERING
+         ----------------------------------------------------------------------- */
+      function mod(n, m) {
+        return ((n % m) + m) % m;
+      }
+
+      function wrappedOffset(index, ref) {
+        let d = mod(index - ref, total);
+        if (d >= total / 2) d -= total;
+        return d;
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function clamp(v, min, max) {
+        return v < min ? min : v > max ? max : v;
+      }
+
+      function measure() {
+        const w = stage.clientWidth || 376;
+        spread = clamp(w * 0.31, 102, 122);
+        dragSensitivity = clamp(w * 0.48, 155, 195);
+      }
+
+      function render(pos) {
+        for (let i = 0; i < total; i++) {
+          const d = wrappedOffset(i, pos);
+          const absD = Math.abs(d);
+          const sign = d < 0 ? -1 : 1;
+
+          let x, y, rotate, scale, opacity, zIndex, pe;
+
+          if (absD <= 1) {
+            x = d * spread;
+            y = d < 0 ? lerp(-6, -24, absD) : lerp(-6, 20, absD);
+            rotate = d * 11.5;
+            scale = lerp(1, 0.86, absD);
+            opacity = lerp(1, 0.62, absD);
+            zIndex = absD < 0.5 ? 10 : 5;
+            pe = 'auto';
+          } else if (absD <= 2) {
+            const t = absD - 1;
+            x = sign * lerp(spread, spread * 1.65, t);
+            y = d < 0 ? lerp(-24, -42, t) : lerp(20, 44, t);
+            rotate = sign * lerp(11.5, 19, t);
+            scale = lerp(0.86, 0.72, t);
+            opacity = lerp(0.62, 0, t);
+            zIndex = 1;
+            pe = 'none';
+          } else {
+            x = sign * spread * 1.65;
+            y = d < 0 ? -42 : 44;
+            rotate = sign * 19;
+            scale = 0.72;
+            opacity = 0;
+            zIndex = 1;
+            pe = 'none';
+          }
+
+          const node = cardNodes[i];
+          node.el.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) rotate(${rotate.toFixed(2)}deg) scale(${scale.toFixed(4)})`;
+          node.el.style.opacity = opacity.toFixed(3);
+
+          if (node.lastZ !== zIndex) {
+            node.el.style.zIndex = String(zIndex);
+            node.lastZ = zIndex;
+          }
+          if (node.lastPE !== pe) {
+            node.el.style.pointerEvents = pe;
+            node.lastPE = pe;
+          }
+        }
+      }
+
+      function updateAmbient() {
+        const active = PLATFORMS[mod(Math.round(targetIndex), total)];
+        if (active && ambientGlow) {
+          ambientGlow.style.background = active.ambient;
+        }
+      }
+
+      /* -----------------------------------------------------------------------
+         5. DELTA-TIME CRITICALLY-DAMPED SPRING LOOP
+         ----------------------------------------------------------------------- */
+      function wake() {
+        if (rafId !== null) return;
+        lastFrameTime = performance.now();
+        rafId = requestAnimationFrame(tick);
+      }
+
+      function tick(now) {
+        const dt = Math.min((now - lastFrameTime) / 1000, 0.032);
+        lastFrameTime = now;
+
+        if (isDragging) {
+          const desired = targetIndex - dragDeltaX / dragSensitivity;
+          const prev = position;
+          const follow = 1 - Math.exp(-36 * dt);
+          position += (desired - position) * follow;
+          velocity = dt > 0 ? (position - prev) / dt : 0;
+          render(position);
+          rafId = requestAnimationFrame(tick);
+          return;
+        }
+
+        const stiffness = 195;
+        const damping = 27;
+        const displacement = position - targetIndex;
+        const acceleration = -stiffness * displacement - damping * velocity;
+
+        velocity += acceleration * dt;
+        position += velocity * dt;
+
+        if (Math.abs(targetIndex - position) < 0.0005 && Math.abs(velocity) < 0.002) {
+          position = targetIndex;
+          velocity = 0;
+          render(position);
+          rafId = null;
+          return;
+        }
+
+        render(position);
+        rafId = requestAnimationFrame(tick);
+      }
+
+      /* -----------------------------------------------------------------------
+         6. POINTER, TOUCH, WHEEL & KEYBOARD CONTROLS
+         ----------------------------------------------------------------------- */
+      stage.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        activePointerId = e.pointerId;
+        isDragging = true;
+        startX = e.clientX;
+        startY = e.clientY;
+        lastX = e.clientX;
+        lastTime = performance.now();
+        smoothedVelPx = 0;
+        dragDeltaX = 0;
+        moved = false;
+        try { stage.setPointerCapture(e.pointerId); } catch (_) {}
+        wake();
+      });
+
+      stage.addEventListener('pointermove', (e) => {
+        if (!isDragging || e.pointerId !== activePointerId) return;
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+
+        if (!moved && Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 8) {
+          isDragging = false;
+          dragDeltaX = 0;
+          return;
+        }
+
+        if (Math.abs(dx) > 4) {
+          moved = true;
+        }
+
+        const now = performance.now();
+        const elapsed = Math.max(now - lastTime, 1);
+        const instVel = (e.clientX - lastX) / elapsed;
+        smoothedVelPx = smoothedVelPx * 0.55 + instVel * 0.45;
+        lastX = e.clientX;
+        lastTime = now;
+        dragDeltaX = dx;
+      });
+
+      function endPointer(e) {
+        if (e.pointerId !== activePointerId) return;
+        try { stage.releasePointerCapture(e.pointerId); } catch (_) {}
+        activePointerId = null;
+        if (!isDragging) return;
+        isDragging = false;
+
+        if (dragDeltaX < -40 || smoothedVelPx < -0.35) {
+          targetIndex += 1;
+        } else if (dragDeltaX > 40 || smoothedVelPx > 0.35) {
+          targetIndex -= 1;
+        }
+
+        velocity = clamp(-smoothedVelPx * 3.6, -7, 7);
+        dragDeltaX = 0;
+        updateAmbient();
+        wake();
+
+        setTimeout(() => { moved = false; }, 45);
+      }
+
+      stage.addEventListener('pointerup', endPointer);
+      stage.addEventListener('pointercancel', endPointer);
+
+      stage.addEventListener('wheel', (e) => {
+        if (Math.abs(e.deltaX) > Math.abs(e.deltaY) && Math.abs(e.deltaX) > 16) {
+          e.preventDefault();
+          if (wheelCooldown) return;
+          wheelCooldown = true;
+          targetIndex += e.deltaX > 0 ? 1 : -1;
+          updateAmbient();
+          wake();
+          setTimeout(() => { wheelCooldown = false; }, 280);
+        }
+      }, { passive: false });
+
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight') {
+          targetIndex += 1;
+          updateAmbient();
+          wake();
+        } else if (e.key === 'ArrowLeft') {
+          targetIndex -= 1;
+          updateAmbient();
+          wake();
+        }
+      });
+
+      /* -----------------------------------------------------------------------
+         7. TOAST & ACTIONS
+         ----------------------------------------------------------------------- */
+      function showToast(msg) {
+        toast.textContent = msg;
+        toast.classList.add('is-visible');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toast.classList.remove('is-visible');
+        }, 2400);
+      }
+
+      getStartedBtn.addEventListener('click', () => {
+        const active = PLATFORMS[mod(Math.round(targetIndex), total)];
+        if (window.AuraWelcome && typeof window.AuraWelcome.getStarted === 'function') {
+          window.AuraWelcome.getStarted(active.id);
+        } else {
+          showToast(`Opening ${active.handle} Downloader...`);
+        }
+      });
+
+      document.getElementById('termsLink').addEventListener('click', (e) => {
+        e.preventDefault();
+        if (window.AuraWelcome && typeof window.AuraWelcome.openTerms === 'function') {
+          window.AuraWelcome.openTerms();
+        } else {
+          showToast('Opening Terms of use...');
+        }
+      });
+
+      document.getElementById('privacyLink').addEventListener('click', (e) => {
+        e.preventDefault();
+        if (window.AuraWelcome && typeof window.AuraWelcome.openPrivacy === 'function') {
+          window.AuraWelcome.openPrivacy();
+        } else {
+          showToast('Opening Privacy policy...');
+        }
+      });
+
+      /* -----------------------------------------------------------------------
+         8. INIT
+         ----------------------------------------------------------------------- */
+      window.addEventListener('resize', () => {
+        measure();
+        render(position);
+      });
+
+      measure();
+      buildCards();
+      updateAmbient();
+      render(position);
+    })();
+  </script>
+</body>
+</html>
