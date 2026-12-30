@@ -1667,40 +1667,71 @@ fun MainScreen(
         }
     }
 
-    val items = listOf(Screen.Home, Screen.Platforms, Screen.Settings)
+    val items = remember { listOf(Screen.Home, Screen.Platforms, Screen.Settings) }
+    val settingsSubRoutes = remember {
+        setOf(
+            Screen.AppUpdates.route,
+            Screen.About.route,
+            Screen.PrivacyPolicy.route,
+            Screen.Terms.route,
+            Screen.DMCA.route,
+            Screen.CookiePolicy.route,
+            Screen.FAQ.route,
+            Screen.ContactUs.route
+        )
+    }
     if (!showWelcome) {
         UpdateChecker(context = context, isDarkMode = isDarkMode)
     }
 
-    val backgroundBrush = if (isDarkMode) {
-        if (currentDestination?.route == Screen.Home.route) {
-            Brush.verticalGradient(listOf(selectedPlatform.startColorDark, selectedPlatform.endColorDark, Color(0xFF000000)))
+    val currentRoute = currentDestination?.route
+    val isHomeRoute = currentRoute == Screen.Home.route
+    val backgroundBrush = remember(isDarkMode, isHomeRoute, selectedPlatform) {
+        if (isDarkMode) {
+            if (isHomeRoute) {
+                Brush.verticalGradient(listOf(selectedPlatform.startColorDark, selectedPlatform.endColorDark, Color(0xFF000000)))
+            } else {
+                Brush.verticalGradient(listOf(Color(0xFF262626), Color(0xFF171717), Color(0xFF000000)))
+            }
         } else {
-            Brush.verticalGradient(listOf(Color(0xFF262626), Color(0xFF171717), Color(0xFF000000)))
-        }
-    } else {
-        if (currentDestination?.route == Screen.Home.route) {
-            Brush.verticalGradient(listOf(selectedPlatform.startColorLight, selectedPlatform.endColorLight, Color(0xFFFAFAFA)))
-        } else {
-            Brush.verticalGradient(listOf(Color(0xFFF5F5F5), Color(0xFFFAFAFA), Color(0xFFFFFFFF)))
+            if (isHomeRoute) {
+                Brush.verticalGradient(listOf(selectedPlatform.startColorLight, selectedPlatform.endColorLight, Color(0xFFFAFAFA)))
+            } else {
+                Brush.verticalGradient(listOf(Color(0xFFF5F5F5), Color(0xFFFAFAFA), Color(0xFFFFFFFF)))
+            }
         }
     }
+
+    val tabOrder = remember {
+        mapOf(
+            Screen.Home.route to 0,
+            Screen.Platforms.route to 1,
+            Screen.Settings.route to 2
+        )
+    }
+    val navEase = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
 
     Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         bottomBar = {
-            val activeNavIndex = items.indexOfFirst { screen ->
-                currentDestination?.hierarchy?.any { it.route == screen.route } == true
-            }.coerceAtLeast(0)
+            val activeNavIndex = when {
+                currentRoute in settingsSubRoutes -> items.indexOf(Screen.Settings).coerceAtLeast(0)
+                else -> items.indexOfFirst { screen ->
+                    currentDestination?.hierarchy?.any { it.route == screen.route } == true
+                }.coerceAtLeast(0)
+            }
             SpotlightNavigationBar(
                 items = items,
                 selectedIndex = activeNavIndex,
                 isDarkMode = isDarkMode,
                 onItemSelected = { screen ->
-                    navController.navigate(screen.route) {
-                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                        launchSingleTop = true
-                        restoreState = true
+                    val alreadyOnTab = currentRoute == screen.route
+                    if (!alreadyOnTab) {
+                        navController.navigate(screen.route) {
+                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
                     }
                 }
             )
@@ -1715,10 +1746,62 @@ fun MainScreen(
             NavHost(
                 navController = navController,
                 startDestination = Screen.Home.route,
-                enterTransition = { slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Left, animationSpec = tween(300)) },
-                exitTransition = { slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Left, animationSpec = tween(300)) },
-                popEnterTransition = { slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Right, animationSpec = tween(300)) },
-                popExitTransition = { slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Right, animationSpec = tween(300)) }
+                enterTransition = {
+                    val fromIdx = tabOrder[initialState.destination.route]
+                    val toIdx = tabOrder[targetState.destination.route]
+                    if (fromIdx != null && toIdx != null) {
+                        val dir = if (toIdx >= fromIdx) 1 else -1
+                        slideInHorizontally(tween(240, easing = navEase)) { it / 6 * dir } +
+                            fadeIn(tween(200, easing = navEase))
+                    } else {
+                        slideIntoContainer(
+                            AnimatedContentTransitionScope.SlideDirection.Left,
+                            animationSpec = tween(260, easing = navEase)
+                        ) + fadeIn(tween(180))
+                    }
+                },
+                exitTransition = {
+                    val fromIdx = tabOrder[initialState.destination.route]
+                    val toIdx = tabOrder[targetState.destination.route]
+                    if (fromIdx != null && toIdx != null) {
+                        val dir = if (toIdx >= fromIdx) -1 else 1
+                        slideOutHorizontally(tween(220, easing = navEase)) { it / 8 * dir } +
+                            fadeOut(tween(160, easing = navEase))
+                    } else {
+                        slideOutOfContainer(
+                            AnimatedContentTransitionScope.SlideDirection.Left,
+                            animationSpec = tween(240, easing = navEase)
+                        ) + fadeOut(tween(160))
+                    }
+                },
+                popEnterTransition = {
+                    val fromIdx = tabOrder[initialState.destination.route]
+                    val toIdx = tabOrder[targetState.destination.route]
+                    if (fromIdx != null && toIdx != null) {
+                        val dir = if (toIdx >= fromIdx) 1 else -1
+                        slideInHorizontally(tween(240, easing = navEase)) { it / 6 * dir } +
+                            fadeIn(tween(200, easing = navEase))
+                    } else {
+                        slideIntoContainer(
+                            AnimatedContentTransitionScope.SlideDirection.Right,
+                            animationSpec = tween(260, easing = navEase)
+                        ) + fadeIn(tween(180))
+                    }
+                },
+                popExitTransition = {
+                    val fromIdx = tabOrder[initialState.destination.route]
+                    val toIdx = tabOrder[targetState.destination.route]
+                    if (fromIdx != null && toIdx != null) {
+                        val dir = if (toIdx >= fromIdx) -1 else 1
+                        slideOutHorizontally(tween(220, easing = navEase)) { it / 8 * dir } +
+                            fadeOut(tween(160, easing = navEase))
+                    } else {
+                        slideOutOfContainer(
+                            AnimatedContentTransitionScope.SlideDirection.Right,
+                            animationSpec = tween(240, easing = navEase)
+                        ) + fadeOut(tween(160))
+                    }
+                }
             ) {
                 composable(Screen.Home.route) {
                     HomeScreen(
@@ -2240,7 +2323,7 @@ fun HomeScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             LazyRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                items(Platform.entries.toTypedArray()) { platform ->
+                items(Platform.entries, key = { it.name }) { platform ->
                     val isSelected = platform == selectedPlatform
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onPlatformSelected(platform) }) {
                         val shadowElevation = if (isSelected) 16.dp else 0.dp
@@ -3114,7 +3197,7 @@ fun PlatformsScreen(isDarkMode: Boolean, onSelectPlatform: (Platform) -> Unit) {
             Text("Download videos and audio from all major platforms in original quality.", color = subTextColor, style = MaterialTheme.typography.bodyMedium)
             Spacer(modifier = Modifier.height(20.dp))
             LazyVerticalGrid(columns = GridCells.Fixed(2), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 100.dp)) {
-                items(Platform.entries.toTypedArray()) { platform ->
+                items(Platform.entries, key = { it.name }) { platform ->
                     Card(modifier = Modifier.fillMaxWidth().clickable { onSelectPlatform(platform) }, colors = CardDefaults.cardColors(containerColor = glassBg), shape = RoundedCornerShape(24.dp), border = androidx.compose.foundation.BorderStroke(1.dp, glassBorder)) {
                         Column(modifier = Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                             Platform3DIcon(platform = platform, modifier = Modifier.size(60.dp), isDarkMode = isDarkMode)

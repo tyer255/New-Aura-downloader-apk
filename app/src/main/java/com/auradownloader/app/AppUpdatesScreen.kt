@@ -36,7 +36,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -61,9 +60,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 private sealed interface UpdatesPageStatus {
     data object Idle : UpdatesPageStatus
@@ -85,12 +81,9 @@ fun AppUpdatesScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val installedCiTag = remember { getInstalledCiBuildTag() }
-    val repo = remember { BuildConfig.GITHUB_REPO.trim() }
 
     var status by remember { mutableStateOf<UpdatesPageStatus>(UpdatesPageStatus.Idle) }
     var isRefreshing by remember { mutableStateOf(false) }
-    var lastCheckedLabel by remember { mutableStateOf<String?>(null) }
 
     val noBrowserError = stringResource(R.string.update_error_no_browser)
     val checkFailedError = stringResource(R.string.update_error_check_failed)
@@ -105,7 +98,6 @@ fun AppUpdatesScreen(
         scope.launch {
             val evaluation = evaluateGitHubUpdate(context)
             isRefreshing = false
-            lastCheckedLabel = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
 
             status = when (evaluation) {
                 is UpdateEvaluation.UpToDate -> {
@@ -400,44 +392,6 @@ fun AppUpdatesScreen(
                         textColor = textColor,
                         subTextColor = subTextColor
                     )
-                    HorizontalDivider(color = glassBorder)
-                    UpdateInfoRow(
-                        label = stringResource(R.string.updates_info_installed_build),
-                        value = installedCiTag?.let { "Build #${it.runNumber}" }
-                            ?: stringResource(R.string.updates_build_preview),
-                        textColor = textColor,
-                        subTextColor = subTextColor
-                    )
-                    val latestRelease = when (val s = status) {
-                        is UpdatesPageStatus.UpToDate -> s.info
-                        is UpdatesPageStatus.UpdateAvailable -> s.info
-                        else -> null
-                    }
-                    if (latestRelease != null) {
-                        HorizontalDivider(color = glassBorder)
-                        UpdateInfoRow(
-                            label = stringResource(R.string.updates_info_latest_build),
-                            value = "Build #${latestRelease.tag.runNumber}",
-                            textColor = textColor,
-                            subTextColor = subTextColor
-                        )
-                    }
-                    HorizontalDivider(color = glassBorder)
-                    UpdateInfoRow(
-                        label = stringResource(R.string.updates_info_source),
-                        value = repo.ifEmpty { "GitHub Releases" },
-                        textColor = textColor,
-                        subTextColor = subTextColor
-                    )
-                    lastCheckedLabel?.let { checkedTime ->
-                        HorizontalDivider(color = glassBorder)
-                        UpdateInfoRow(
-                            label = stringResource(R.string.updates_info_last_checked),
-                            value = checkedTime,
-                            textColor = textColor,
-                            subTextColor = subTextColor
-                        )
-                    }
                 }
             }
 

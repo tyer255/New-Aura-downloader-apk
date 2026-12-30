@@ -1,13 +1,7 @@
 package com.auradownloader.app
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -24,20 +18,25 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -45,16 +44,28 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+// Smooth VengeanceUI exponential-out glide: fast start, silky long deceleration, zero harsh snap.
+private val SpotlightGlideEasing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+private const val SPOTLIGHT_GLIDE_DURATION_MS = 460
+private const val SPOTLIGHT_DRAG_FADE_MS = 220
 
 /**
  * VengeanceUI-inspired SpotlightNavbar adapted for Jetpack Compose bottom navigation:
- * - Spring-animated sliding ambience beam + soft downward spotlight cone above the active tab.
- * - Pointer-tracking radial spotlight glow that glides smoothly beneath the user's finger.
- * - Smooth icon/label color & subtle scale transitions for both Dark and Light modes.
+ * - Zero tap-flash: no instant radial spotlight burst or unbounded ripple on tap.
+ * - Silky 460ms cubic-bezier sliding white beam (dark slate in Light Mode) driven purely
+ *   in the draw phase so screen transitions never stutter or teleport the light.
+ * - Continuous proximity illumination so icons & labels light up smoothly as the beam glides over them.
+ * - Subtle pointer-tracking glow only when dragging horizontally across the bar.
  */
 @Composable
 fun SpotlightNavigationBar(
@@ -67,26 +78,52 @@ fun SpotlightNavigationBar(
     val safeIndex = selectedIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
     val spotlightColor = if (isDarkMode) Color.White else Color(0xFF0F172A)
     val accentColor = if (isDarkMode) Color.White else Color(0xFF0F172A)
-    val barBg = if (isDarkMode) Color(0xFF0C0A09).copy(alpha = 0.94f) else Color.White.copy(alpha = 0.96f)
+    val barBg = if (isDarkMode) Color(0xFF0C0A09).copy(alpha = 0.96f) else Color.White.copy(alpha = 0.96f)
     val barBorder = if (isDarkMode) Color.White.copy(alpha = 0.12f) else Color(0xFFE2E8F0)
-    val unselectedColor = if (isDarkMode) Color(0xFF888888) else Color(0xFF64748B)
+    val unselectedColor = if (isDarkMode) Color(0xFF7A7A80) else Color(0xFF64748B)
 
-    val animatedIndex by animateFloatAsState(
-        targetValue = safeIndex.toFloat(),
-        animationSpec = spring(
-            dampingRatio = 0.72f,
-            stiffness = 320f
-        ),
-        label = "spotlight_active_index"
-    )
+    val scope = rememberCoroutineScope()
+    val viewConfig = LocalViewConfiguration.current
 
-    var pointerHoverX by remember { mutableFloatStateOf(-1f) }
-    var isPointerActive by remember { mutableStateOf(false) }
-    val hoverAlpha by animateFloatAsState(
-        targetValue = if (isPointerActive) 1f else 0f,
-        animationSpec = tween(durationMillis = 200),
-        label = "spotlight_hover_alpha"
-    )
+    // Optimistic active tab so the beam begins gliding immediately on tap without waiting for NavHost.
+    var visualIndex by remember { mutableIntStateOf(safeIndex) }
+    val beamProgress = remember { Animatable(safeIndex.toFloat()) }
+
+    // Drag-only ambient glow (never flashes instantaneously on a simple tap).
+    var dragX by remember { mutableFloatStateOf(-1f) }
+    val dragGlowAlpha = remember { Animatable(0f) }
+
+    fun animateBeamTo(targetIndex: Int) {
+        val clamped = targetIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+        visualIndex = clamped
+        val distance = abs(beamProgress.value - clamped.toFloat()).coerceAtLeast(1f)
+        // Slightly longer glide when jumping across multiple tabs (e.g. Home -> Settings).
+        val duration = (SPOTLIGHT_GLIDE_DURATION_MS + ((distance - 1f) * 80f)).toInt().coerceIn(420, 620)
+        scope.launch {
+            beamProgress.animateTo(
+                targetValue = clamped.toFloat(),
+                animationSpec = tween(
+                    durationMillis = duration,
+                    easing = SpotlightGlideEasing
+                )
+            )
+        }
+    }
+
+    // Keep synced when route changes externally (Back press, selecting a platform, etc.).
+    LaunchedEffect(safeIndex) {
+        if (safeIndex != visualIndex) {
+            animateBeamTo(safeIndex)
+        }
+    }
+
+    // Continuous smooth active-label weight flip without snapping prematurely.
+    var illuminatedIndex by remember { mutableIntStateOf(safeIndex) }
+    LaunchedEffect(beamProgress) {
+        snapshotFlow { kotlin.math.round(beamProgress.value).toInt() }
+            .distinctUntilChanged()
+            .collect { illuminatedIndex = it }
+    }
 
     Box(
         modifier = modifier
@@ -94,6 +131,7 @@ fun SpotlightNavigationBar(
             .background(barBg)
             .navigationBarsPadding()
     ) {
+        // Subtle top hairline divider
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -101,55 +139,93 @@ fun SpotlightNavigationBar(
                 .background(barBorder)
                 .align(Alignment.TopCenter)
         )
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(68.dp)
-                .clip(RoundedCornerShape(0.dp))
-                .pointerInput(Unit) {
+                .clipToBounds()
+                .pointerInput(viewConfig.touchSlop) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        pointerHoverX = down.position.x
-                        isPointerActive = true
+                        val startX = down.position.x
+                        var isDragging = false
+
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (!change.pressed) {
-                                isPointerActive = false
+                                if (isDragging) {
+                                    scope.launch {
+                                        dragGlowAlpha.animateTo(0f, tween(SPOTLIGHT_DRAG_FADE_MS))
+                                    }
+                                }
                                 break
                             }
-                            pointerHoverX = change.position.x
+
+                            val deltaX = abs(change.position.x - startX)
+                            if (!isDragging && deltaX > viewConfig.touchSlop) {
+                                isDragging = true
+                                dragX = change.position.x
+                                scope.launch {
+                                    dragGlowAlpha.animateTo(1f, tween(160))
+                                }
+                            } else if (isDragging) {
+                                dragX = change.position.x
+                            }
                         }
                     }
                 }
         ) {
-            // Spotlight beam & pointer-tracking ambience layer
+            // Sliding ambience beam & cone layer (drawn strictly in draw phase — zero recomposition jitter).
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val count = items.size.coerceAtLeast(1)
                 val slotWidth = size.width / count
-                val beamCenterX = (animatedIndex + 0.5f) * slotWidth
+                val beamCenterX = (beamProgress.value + 0.5f) * slotWidth
 
-                // 1) Pointer hover radial spotlight glow under user touch
-                if (hoverAlpha > 0.01f && pointerHoverX >= 0f) {
-                    val hoverRadius = slotWidth * 0.72f
+                // 1) Optional subtle drag-tracking spotlight (only visible during sideways drag).
+                val currentDragAlpha = dragGlowAlpha.value
+                if (currentDragAlpha > 0.01f && dragX >= 0f) {
+                    val dragRadius = slotWidth * 0.6f
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                spotlightColor.copy(alpha = (if (isDarkMode) 0.16f else 0.08f) * hoverAlpha),
+                                spotlightColor.copy(alpha = (if (isDarkMode) 0.12f else 0.06f) * currentDragAlpha),
                                 Color.Transparent
                             ),
-                            center = Offset(pointerHoverX, size.height * 0.45f),
-                            radius = hoverRadius
+                            center = Offset(dragX, size.height * 0.3f),
+                            radius = dragRadius
                         ),
-                        center = Offset(pointerHoverX, size.height * 0.45f),
-                        radius = hoverRadius
+                        center = Offset(dragX, size.height * 0.3f),
+                        radius = dragRadius
                     )
                 }
 
-                // 2) Active downward spotlight cone radiating from the top edge
-                val topHalfWidth = 22.dp.toPx()
-                val bottomHalfWidth = slotWidth * 0.46f
-                val beamPath = Path().apply {
+                // 2) Wide soft outer ambient bloom traveling with the beam
+                val outerConeTop = 26.dp.toPx()
+                val outerConeBottom = slotWidth * 0.58f
+                val outerPath = Path().apply {
+                    moveTo(beamCenterX - outerConeTop, 0f)
+                    lineTo(beamCenterX + outerConeTop, 0f)
+                    lineTo(beamCenterX + outerConeBottom, size.height)
+                    lineTo(beamCenterX - outerConeBottom, size.height)
+                    close()
+                }
+                drawPath(
+                    path = outerPath,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            spotlightColor.copy(alpha = if (isDarkMode) 0.10f else 0.05f),
+                            spotlightColor.copy(alpha = if (isDarkMode) 0.03f else 0.015f),
+                            Color.Transparent
+                        )
+                    )
+                )
+
+                // 3) Focused sliding downward spotlight cone
+                val topHalfWidth = 19.dp.toPx()
+                val bottomHalfWidth = slotWidth * 0.40f
+                val innerPath = Path().apply {
                     moveTo(beamCenterX - topHalfWidth, 0f)
                     lineTo(beamCenterX + topHalfWidth, 0f)
                     lineTo(beamCenterX + bottomHalfWidth, size.height)
@@ -157,22 +233,23 @@ fun SpotlightNavigationBar(
                     close()
                 }
                 drawPath(
-                    path = beamPath,
+                    path = innerPath,
                     brush = Brush.verticalGradient(
                         colors = listOf(
                             spotlightColor.copy(alpha = if (isDarkMode) 0.24f else 0.12f),
-                            spotlightColor.copy(alpha = if (isDarkMode) 0.07f else 0.03f),
+                            spotlightColor.copy(alpha = if (isDarkMode) 0.07f else 0.035f),
                             Color.Transparent
                         )
                     )
                 )
 
-                // 3) Soft radial white halo right beneath the top ambience bar
-                val haloRadius = 46.dp.toPx()
+                // 4) Soft radial halo right beneath the top ambience bar
+                val haloRadius = 48.dp.toPx()
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            spotlightColor.copy(alpha = if (isDarkMode) 0.36f else 0.16f),
+                            spotlightColor.copy(alpha = if (isDarkMode) 0.34f else 0.16f),
+                            spotlightColor.copy(alpha = if (isDarkMode) 0.10f else 0.04f),
                             Color.Transparent
                         ),
                         center = Offset(beamCenterX, 0f),
@@ -182,15 +259,17 @@ fun SpotlightNavigationBar(
                     radius = haloRadius
                 )
 
-                // 4) Crisp glowing top indicator line
-                val pillWidth = 36.dp.toPx()
-                val pillHeight = 3.dp.toPx()
+                // 5) Crisp glowing top ambience bar sliding smoothly with the cone
+                val pillWidth = 40.dp.toPx()
+                val pillHeight = 2.75.dp.toPx()
                 drawRoundRect(
                     brush = Brush.horizontalGradient(
                         colors = listOf(
-                            spotlightColor.copy(alpha = 0.25f),
+                            spotlightColor.copy(alpha = 0.08f),
+                            spotlightColor.copy(alpha = 0.92f),
                             spotlightColor,
-                            spotlightColor.copy(alpha = 0.25f)
+                            spotlightColor.copy(alpha = 0.92f),
+                            spotlightColor.copy(alpha = 0.08f)
                         ),
                         startX = beamCenterX - pillWidth / 2f,
                         endX = beamCenterX + pillWidth / 2f
@@ -201,34 +280,16 @@ fun SpotlightNavigationBar(
                 )
             }
 
-            // Navigation items row
+            // Navigation items row illuminated continuously as the beam glides over each tab.
             Row(
                 modifier = Modifier.fillMaxSize(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 items.forEachIndexed { index, screen ->
-                    val isSelected = index == safeIndex
-                    val itemColor by animateColorAsState(
-                        targetValue = if (isSelected) accentColor else unselectedColor,
-                        animationSpec = tween(durationMillis = 220),
-                        label = "nav_color_${screen.route}"
-                    )
-                    val itemScale by animateFloatAsState(
-                        targetValue = if (isSelected) 1.07f else 1f,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                            stiffness = Spring.StiffnessMedium
-                        ),
-                        label = "nav_scale_${screen.route}"
-                    )
-                    val iconOffsetY by animateFloatAsState(
-                        targetValue = if (isSelected) -1.5f else 0f,
-                        animationSpec = spring(
-                            dampingRatio = 0.72f,
-                            stiffness = 320f
-                        ),
-                        label = "nav_lift_${screen.route}"
-                    )
+                    val proximity = (1f - abs(beamProgress.value - index)).coerceIn(0f, 1f)
+                    val easedProximity = proximity * proximity * (3f - 2f * proximity) // smoothstep
+                    val itemColor = lerp(unselectedColor, accentColor, easedProximity)
+                    val isCurrentlyLit = index == illuminatedIndex
 
                     Column(
                         modifier = Modifier
@@ -237,8 +298,11 @@ fun SpotlightNavigationBar(
                             .testTag("nav_tab_${screen.route}")
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
-                                indication = ripple(bounded = false, color = accentColor.copy(alpha = 0.25f))
-                            ) { onItemSelected(screen) }
+                                indication = null
+                            ) {
+                                animateBeamTo(index)
+                                onItemSelected(screen)
+                            }
                             .padding(top = 6.dp, bottom = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
@@ -250,9 +314,10 @@ fun SpotlightNavigationBar(
                             modifier = Modifier
                                 .size(23.dp)
                                 .graphicsLayer {
-                                    scaleX = itemScale
-                                    scaleY = itemScale
-                                    translationY = iconOffsetY.dp.toPx()
+                                    val s = 1f + (0.07f * easedProximity)
+                                    scaleX = s
+                                    scaleY = s
+                                    translationY = (-1.5f * easedProximity).dp.toPx()
                                 }
                         )
                         Spacer(modifier = Modifier.height(3.dp))
@@ -260,7 +325,7 @@ fun SpotlightNavigationBar(
                             text = screen.label,
                             color = itemColor,
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            fontWeight = if (isCurrentlyLit) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1
                         )
                     }

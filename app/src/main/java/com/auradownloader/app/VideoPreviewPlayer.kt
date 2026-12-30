@@ -4,12 +4,18 @@ import android.net.Uri
 import android.view.ViewGroup
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,8 +26,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,17 +41,19 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,8 +61,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -60,6 +74,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -71,12 +87,13 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.json.JSONObject
+import java.net.URLEncoder
+import java.util.Locale
 
 data class PreviewVideoCandidate(
     val url: String,
@@ -179,7 +196,373 @@ private fun formatPreviewDuration(ms: Long): String {
     val totalSec = (ms.coerceAtLeast(0L) / 1000L)
     val mins = totalSec / 60L
     val secs = totalSec % 60L
-    return String.format("%d:%02d", mins, secs)
+    return String.format(Locale.US, "%d:%02d", mins, secs)
+}
+
+/**
+ * Sleek thin video timeline scrubber (2.5dp track + crisp circular dot thumb)
+ * with generous touch height and lag-free local drag tracking.
+ */
+@Composable
+private fun VideoTimelineScrubber(
+    currentPosMs: Long,
+    bufferedPosMs: Long,
+    durationMs: Long,
+    activeColor: Color,
+    onSeekPreview: (Long) -> Unit,
+    onSeekCommit: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val safeDuration = durationMs.coerceAtLeast(1L)
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubFraction by remember { mutableFloatStateOf(0f) }
+
+    val displayFraction = if (isScrubbing) {
+        scrubFraction
+    } else {
+        (currentPosMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+    }
+    val bufferedFraction = (bufferedPosMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+
+    val thumbRadius by animateDpAsState(
+        targetValue = if (isScrubbing) 7.dp else 5.dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "scrubber_thumb_radius"
+    )
+    val trackHeight by animateDpAsState(
+        targetValue = if (isScrubbing) 3.5.dp else 2.5.dp,
+        animationSpec = tween(120),
+        label = "scrubber_track_height"
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .height(28.dp)
+            .testTag("video_preview_scrubber")
+            .pointerInput(safeDuration) {
+                detectTapGestures { offset ->
+                    val fraction = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    val targetMs = (fraction * safeDuration).toLong()
+                    onSeekPreview(targetMs)
+                    onSeekCommit(targetMs)
+                }
+            }
+            .pointerInput(safeDuration) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        isScrubbing = true
+                        val fraction = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        scrubFraction = fraction
+                        onSeekPreview((fraction * safeDuration).toLong())
+                    },
+                    onDragEnd = {
+                        val targetMs = (scrubFraction * safeDuration).toLong()
+                        isScrubbing = false
+                        onSeekCommit(targetMs)
+                    },
+                    onDragCancel = {
+                        isScrubbing = false
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        val fraction = (change.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        scrubFraction = fraction
+                        onSeekPreview((fraction * safeDuration).toLong())
+                    }
+                )
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(20.dp)
+        ) {
+            val centerY = size.height / 2f
+            val trackPx = trackHeight.toPx()
+            val radiusPx = thumbRadius.toPx()
+            val usableWidth = (size.width - radiusPx * 2f).coerceAtLeast(1f)
+            val startX = radiusPx
+            val endX = startX + usableWidth
+            val corner = CornerRadius(trackPx / 2f, trackPx / 2f)
+
+            // 1) Thin translucent base track
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.28f),
+                topLeft = Offset(startX, centerY - trackPx / 2f),
+                size = Size(usableWidth, trackPx),
+                cornerRadius = corner
+            )
+
+            // 2) Buffered progress track
+            if (bufferedFraction > 0.005f) {
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.45f),
+                    topLeft = Offset(startX, centerY - trackPx / 2f),
+                    size = Size(usableWidth * bufferedFraction, trackPx),
+                    cornerRadius = corner
+                )
+            }
+
+            // 3) Played active progress track
+            val thumbX = (startX + usableWidth * displayFraction).coerceIn(startX, endX)
+            if (displayFraction > 0.002f) {
+                drawRoundRect(
+                    color = activeColor,
+                    topLeft = Offset(startX, centerY - trackPx / 2f),
+                    size = Size((thumbX - startX).coerceAtLeast(trackPx), trackPx),
+                    cornerRadius = corner
+                )
+            }
+
+            // 4) Soft halo when scrubbing
+            if (isScrubbing) {
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.28f),
+                    radius = radiusPx * 1.9f,
+                    center = Offset(thumbX, centerY)
+                )
+            }
+
+            // 5) Crisp circular playhead dot
+            drawCircle(
+                color = Color.White,
+                radius = radiusPx,
+                center = Offset(thumbX, centerY)
+            )
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun VideoPlayerSurface(
+    exoPlayer: ExoPlayer,
+    isFullscreen: Boolean,
+    isResolving: Boolean,
+    isBuffering: Boolean,
+    isPlaying: Boolean,
+    isMuted: Boolean,
+    showControls: Boolean,
+    currentPosMs: Long,
+    bufferedPosMs: Long,
+    durationMs: Long,
+    accentColor: Color,
+    onToggleControls: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onToggleMute: () -> Unit,
+    onToggleFullscreen: () -> Unit,
+    onClosePreview: () -> Unit,
+    onSeekPreview: (Long) -> Unit,
+    onSeekCommit: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val activeTrackColor = if (accentColor == Color.Black) Color.White else accentColor
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black)
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    useController = false
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    setShutterBackgroundColor(android.graphics.Color.BLACK)
+                    player = exoPlayer
+                }
+            },
+            update = { view ->
+                if (view.player !== exoPlayer) {
+                    view.player = exoPlayer
+                }
+            },
+            onRelease = { view ->
+                view.player = null
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Tap surface to toggle controls overlay
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onToggleControls
+                )
+        )
+
+        // Center spinner while resolving or buffering
+        if (isResolving || isBuffering) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(52.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.55f)),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(
+                    color = Color.White,
+                    strokeWidth = 2.5.dp,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showControls || (!isPlaying && !isBuffering && !isResolving),
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(220)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.52f),
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.78f)
+                            )
+                        )
+                    )
+                    .then(
+                        if (isFullscreen) {
+                            Modifier
+                                .statusBarsPadding()
+                                .navigationBarsPadding()
+                        } else {
+                            Modifier
+                        }
+                    )
+            ) {
+                // Close / Exit fullscreen button (48dp touch target)
+                IconButton(
+                    onClick = if (isFullscreen) onToggleFullscreen else onClosePreview,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                        .testTag(if (isFullscreen) "video_fullscreen_close_button" else "video_preview_close_button")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = if (isFullscreen) "Exit fullscreen" else "Close preview",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                // Center Play/Pause toggle
+                if (!isResolving && !isBuffering) {
+                    IconButton(
+                        onClick = onTogglePlayPause,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(58.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .border(1.2.dp, Color.White.copy(alpha = 0.8f), CircleShape)
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = if (isPlaying) "Pause preview" else "Play preview",
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                }
+
+                // Bottom thin scrubber + compact controls row
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = if (isFullscreen) 14.dp else 8.dp, vertical = if (isFullscreen) 8.dp else 2.dp)
+                ) {
+                    VideoTimelineScrubber(
+                        currentPosMs = currentPosMs,
+                        bufferedPosMs = bufferedPosMs,
+                        durationMs = durationMs,
+                        activeColor = activeTrackColor,
+                        onSeekPreview = onSeekPreview,
+                        onSeekCommit = onSeekCommit
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = formatPreviewDuration(currentPosMs),
+                                color = Color.White,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
+                            )
+                            Text(
+                                text = " / ${formatPreviewDuration(durationMs)}",
+                                color = Color.White.copy(alpha = 0.72f),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
+                            )
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = onToggleMute,
+                                modifier = Modifier.testTag("video_preview_mute_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
+                                    contentDescription = if (isMuted) "Unmute preview" else "Mute preview",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = onToggleFullscreen,
+                                modifier = Modifier.testTag("video_preview_fullscreen_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                    contentDescription = if (isFullscreen) "Exit fullscreen" else "Expand video preview",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @OptIn(UnstableApi::class)
@@ -195,6 +578,7 @@ fun InlineVideoPreviewPlayer(
 ) {
     val context = LocalContext.current
     var isPlayerActive by remember(videoUrl) { mutableStateOf(false) }
+    var isFullscreen by remember(videoUrl) { mutableStateOf(false) }
     var isResolving by remember(videoUrl) { mutableStateOf(false) }
     var isBuffering by remember(videoUrl) { mutableStateOf(false) }
     var isPlaying by remember(videoUrl) { mutableStateOf(false) }
@@ -204,6 +588,7 @@ fun InlineVideoPreviewPlayer(
     var previewError by remember(videoUrl) { mutableStateOf(false) }
     var activeStreamUrl by remember(videoUrl) { mutableStateOf<String?>(null) }
     var currentPosMs by remember(videoUrl) { mutableLongStateOf(0L) }
+    var bufferedPosMs by remember(videoUrl) { mutableLongStateOf(0L) }
     var durationMs by remember(videoUrl) { mutableLongStateOf(0L) }
 
     val exoPlayer = remember(context, isPlayerActive) {
@@ -260,6 +645,7 @@ fun InlineVideoPreviewPlayer(
                     exoPlayer.prepare()
                     exoPlayer.playWhenReady = true
                 } else {
+                    isFullscreen = false
                     isPlayerActive = false
                     isResolving = false
                     isBuffering = false
@@ -285,6 +671,7 @@ fun InlineVideoPreviewPlayer(
         val resolved = resolvePreviewPlayableUrl(videoUrl)
         isResolving = false
         if (resolved.isNullOrBlank()) {
+            isFullscreen = false
             isPlayerActive = false
             previewError = true
             return@LaunchedEffect
@@ -300,14 +687,17 @@ fun InlineVideoPreviewPlayer(
         exoPlayer?.volume = if (isMuted) 0f else 1f
     }
 
-    // Update seekbar position while playing
+    // Smooth timeline polling while playing
     LaunchedEffect(exoPlayer, isPlaying) {
         val player = exoPlayer ?: return@LaunchedEffect
         while (isPlaying) {
-            currentPosMs = player.currentPosition.coerceAtLeast(0L)
-            val d = player.duration
-            if (d > 0L) durationMs = d
-            delay(250L)
+            val pos = player.currentPosition.coerceAtLeast(0L)
+            val buf = player.bufferedPosition.coerceAtLeast(0L)
+            val dur = player.duration
+            if (pos != currentPosMs) currentPosMs = pos
+            if (buf != bufferedPosMs) bufferedPosMs = buf
+            if (dur > 0L && dur != durationMs) durationMs = dur
+            delay(120L)
         }
     }
 
@@ -317,6 +707,29 @@ fun InlineVideoPreviewPlayer(
             delay(3000L)
             showControls = false
         }
+    }
+
+    val handlePlayPause: () -> Unit = {
+        exoPlayer?.let { player ->
+            if (player.playbackState == Player.STATE_ENDED) {
+                player.seekTo(0L)
+                player.play()
+            } else if (player.isPlaying) {
+                player.pause()
+            } else {
+                MusicController.pause()
+                player.play()
+            }
+            showControls = true
+        }
+    }
+
+    val handleClosePreview: () -> Unit = {
+        isFullscreen = false
+        isPlayerActive = false
+        isResolving = false
+        isBuffering = false
+        isPlaying = false
     }
 
     val shape = RoundedCornerShape(16.dp)
@@ -422,6 +835,36 @@ fun InlineVideoPreviewPlayer(
                 )
             }
 
+            // Bottom-right expand button right from thumbnail preview too
+            IconButton(
+                onClick = {
+                    MusicController.pause()
+                    previewError = false
+                    showControls = true
+                    isPlayerActive = true
+                    isFullscreen = true
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(2.dp)
+                    .testTag("video_preview_expand_thumbnail_button")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.58f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Fullscreen,
+                        contentDescription = "Expand video preview",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
             if (previewError) {
                 Box(
                     modifier = Modifier
@@ -439,193 +882,88 @@ fun InlineVideoPreviewPlayer(
                     )
                 }
             }
-        } else {
-            // Active Inline ExoPlayer State
-            AndroidView(
-                factory = { ctx ->
-                    PlayerView(ctx).apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                        useController = false
-                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        player = exoPlayer
-                    }
+        } else if (!isFullscreen) {
+            VideoPlayerSurface(
+                exoPlayer = exoPlayer,
+                isFullscreen = false,
+                isResolving = isResolving,
+                isBuffering = isBuffering,
+                isPlaying = isPlaying,
+                isMuted = isMuted,
+                showControls = showControls,
+                currentPosMs = currentPosMs,
+                bufferedPosMs = bufferedPosMs,
+                durationMs = durationMs,
+                accentColor = accentColor,
+                onToggleControls = { showControls = !showControls },
+                onTogglePlayPause = handlePlayPause,
+                onToggleMute = {
+                    isMuted = !isMuted
+                    showControls = true
                 },
-                update = { view ->
-                    if (view.player !== exoPlayer) {
-                        view.player = exoPlayer
-                    }
+                onToggleFullscreen = {
+                    showControls = true
+                    isFullscreen = true
                 },
-                modifier = Modifier.fillMaxSize()
-            )
-
-            // Tap surface to toggle controls overlay
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { showControls = !showControls }
-            )
-
-            // Center spinner while resolving or buffering
-            if (isResolving || isBuffering) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .size(52.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.55f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        strokeWidth = 2.5.dp,
-                        modifier = Modifier.size(26.dp)
-                    )
+                onClosePreview = handleClosePreview,
+                onSeekPreview = { pos ->
+                    currentPosMs = pos
+                    showControls = true
+                },
+                onSeekCommit = { pos ->
+                    currentPosMs = pos
+                    exoPlayer.seekTo(pos)
+                    showControls = true
                 }
-            }
+            )
+        }
+    }
 
-            AnimatedVisibility(
-                visible = showControls || (!isPlaying && !isBuffering && !isResolving),
-                enter = fadeIn(tween(180)),
-                exit = fadeOut(tween(220)),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Black.copy(alpha = 0.45f),
-                                    Color.Transparent,
-                                    Color.Black.copy(alpha = 0.72f)
-                                )
-                            )
-                        )
-                ) {
-                    // Close preview button (48dp touch target)
-                    IconButton(
-                        onClick = {
-                            isPlayerActive = false
-                            isResolving = false
-                            isBuffering = false
-                            isPlaying = false
-                        },
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(2.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.55f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "Close preview",
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-
-                    // Center Play/Pause toggle
-                    if (!isResolving && !isBuffering) {
-                        IconButton(
-                            onClick = {
-                                if (exoPlayer.playbackState == Player.STATE_ENDED) {
-                                    exoPlayer.seekTo(0L)
-                                    exoPlayer.play()
-                                } else if (exoPlayer.isPlaying) {
-                                    exoPlayer.pause()
-                                } else {
-                                    MusicController.pause()
-                                    exoPlayer.play()
-                                }
-                                showControls = true
-                            },
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .size(56.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.55f))
-                                .border(1.2.dp, Color.White.copy(alpha = 0.8f), CircleShape)
-                        ) {
-                            Icon(
-                                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                contentDescription = if (isPlaying) "Pause preview" else "Play preview",
-                                tint = Color.White,
-                                modifier = Modifier.size(30.dp)
-                            )
-                        }
-                    }
-
-                    // Bottom seekbar & mute controls
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 2.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = formatPreviewDuration(currentPosMs),
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                            val sliderMax = durationMs.coerceAtLeast(1L).toFloat()
-                            Slider(
-                                value = currentPosMs.toFloat().coerceIn(0f, sliderMax),
-                                onValueChange = { pos ->
-                                    currentPosMs = pos.toLong()
-                                    exoPlayer.seekTo(pos.toLong())
-                                    showControls = true
-                                },
-                                valueRange = 0f..sliderMax,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = Color.White,
-                                    activeTrackColor = accentColor,
-                                    inactiveTrackColor = Color.White.copy(alpha = 0.30f)
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(28.dp)
-                                    .padding(horizontal = 6.dp)
-                            )
-                            Text(
-                                text = formatPreviewDuration(durationMs),
-                                color = Color.White.copy(alpha = 0.85f),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                            IconButton(
-                                onClick = {
-                                    isMuted = !isMuted
-                                    showControls = true
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = if (isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
-                                    contentDescription = if (isMuted) "Unmute preview" else "Mute preview",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+    if (isFullscreen && isPlayerActive && exoPlayer != null) {
+        Dialog(
+            onDismissRequest = {
+                showControls = true
+                isFullscreen = false
+            },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            VideoPlayerSurface(
+                exoPlayer = exoPlayer,
+                isFullscreen = true,
+                isResolving = isResolving,
+                isBuffering = isBuffering,
+                isPlaying = isPlaying,
+                isMuted = isMuted,
+                showControls = showControls,
+                currentPosMs = currentPosMs,
+                bufferedPosMs = bufferedPosMs,
+                durationMs = durationMs,
+                accentColor = accentColor,
+                onToggleControls = { showControls = !showControls },
+                onTogglePlayPause = handlePlayPause,
+                onToggleMute = {
+                    isMuted = !isMuted
+                    showControls = true
+                },
+                onToggleFullscreen = {
+                    showControls = true
+                    isFullscreen = false
+                },
+                onClosePreview = handleClosePreview,
+                onSeekPreview = { pos ->
+                    currentPosMs = pos
+                    showControls = true
+                },
+                onSeekCommit = { pos ->
+                    currentPosMs = pos
+                    exoPlayer.seekTo(pos)
+                    showControls = true
+                },
+                modifier = Modifier.testTag("video_preview_fullscreen_dialog")
+            )
         }
     }
 }
