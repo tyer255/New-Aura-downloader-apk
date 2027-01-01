@@ -87,14 +87,14 @@ fun TermsScreen(isDarkMode: Boolean, onBack: () -> Unit) {
         InfoSection("Age restriction", "Users must be at least 13 years old (or the minimum legal age in their country) to use this service.", textColor, subTextColor)
         InfoSection("Limitation of Liability", "The service is not liable for any direct, indirect, incidental, or consequential damages arising from use of the service, including copyright or legal claims arising from content downloaded by users.", textColor, subTextColor)
         InfoSection("Modification of Service", "The company reserves the right to modify, suspend, or discontinue the service at any time without prior notice.", textColor, subTextColor)
-        InfoSection("Governing Law", "These Terms are governed by the laws of India, and disputes are subject to the exclusive jurisdiction of the courts of Jaipur, India.", textColor, subTextColor)
+        InfoSection("Governing Law", "These Terms are governed by applicable local laws and regulations.", textColor, subTextColor)
     }
 }
 
 @Composable
 fun DMCAScreen(isDarkMode: Boolean, onBack: () -> Unit) {
     InfoScreenLayout("DMCA Policy", isDarkMode, onBack) { textColor, subTextColor ->
-        InfoSection("Digital Millennium Copyright Act Notice", "Aura Downloader respects the intellectual property rights of others. We do not host any copyrighted media on our servers. Our tool simply extracts direct links to media files already hosted on public servers of third-party platforms.\n\nIf you are a copyright owner and believe that any content accessed through our service infringes upon your copyrights, please note that we cannot remove content from third-party platforms (like YouTube, TikTok, Instagram, etc.). You must contact the respective platform to have the content removed at the source.\n\nHowever, if you wish to block our tool from processing URLs leading to your copyrighted material, you may send a DMCA notice to our legal/DMCA email address at mridulnareda56@gmail.com, and we will implement filters to prevent downloading from those specific URLs. Please include: identification of the copyrighted work, the specific URL(s) processed through the tool, your contact information, and a good-faith statement.", textColor, subTextColor)
+        InfoSection("Digital Millennium Copyright Act Notice", "Aura Downloader respects the intellectual property rights of others. We do not host any copyrighted media on our servers. Our tool simply extracts direct links to media files already hosted on public servers of third-party platforms.\n\nIf you are a copyright owner and believe that any content accessed through our service infringes upon your copyrights, please note that we cannot remove content from third-party platforms (like YouTube, TikTok, Instagram, etc.). You must contact the respective platform directly to have the content removed at the source.", textColor, subTextColor)
     }
 }
 
@@ -114,12 +114,5 @@ fun FAQScreen(isDarkMode: Boolean, onBack: () -> Unit) {
         InfoSection("Are there any download limits?", "No, you can download as many videos and images as you want.", textColor, subTextColor)
         InfoSection("Why is my download not working?", "Some videos might be private, restricted, or deleted. Make sure the URL is correct and the post is publicly accessible.", textColor, subTextColor)
         InfoSection("Do you store my downloaded files?", "No, we do not store any files on our servers. All processing is done on-the-fly and files are delivered directly to your device.", textColor, subTextColor)
-    }
-}
-
-@Composable
-fun ContactUsScreen(isDarkMode: Boolean, onBack: () -> Unit) {
-    InfoScreenLayout("Contact Us", isDarkMode, onBack) { textColor, subTextColor ->
-        InfoSection("Get in Touch", "Have questions, suggestions, or experiencing issues with our downloader? We'd love to hear from you.\n\nSupport Channel: For the fastest response, please reach out to us via our official YouTube channel.\n\nYouTube Channel: https://youtube.com/@mridulgaming-_-official-800?si=qsAdamH6-973hgBe\n\nEmail Contact: mridulnareda56@gmail.com\n\nLegal / DMCA inquiries: mridulnareda56@gmail.com", textColor, subTextColor)
     }
 }

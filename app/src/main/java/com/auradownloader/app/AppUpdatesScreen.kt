@@ -265,10 +265,7 @@ fun AppUpdatesScreen(
                         UpdatesPageStatus.Idle -> stringResource(R.string.updates_page_idle_message)
                         UpdatesPageStatus.Checking -> stringResource(R.string.updates_page_checking_message)
                         is UpdatesPageStatus.UpToDate -> stringResource(R.string.updates_page_latest_message)
-                        is UpdatesPageStatus.UpdateAvailable -> stringResource(
-                            R.string.updates_page_available_message,
-                            s.info.tag.runNumber
-                        )
+                        is UpdatesPageStatus.UpdateAvailable -> stringResource(R.string.updates_page_available_message)
                         UpdatesPageStatus.NoRelease -> stringResource(R.string.updates_page_no_release_message)
                         UpdatesPageStatus.Error -> stringResource(R.string.updates_page_error_message)
                     }
@@ -300,33 +297,39 @@ fun AppUpdatesScreen(
                     }
 
                     if (latestInfo != null) {
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(shape = RoundedCornerShape(100.dp), color = pillBg) {
-                                Text(
-                                    text = stringResource(R.string.update_build_single, latestInfo.tag.runNumber),
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    color = textColor,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                )
-                            }
-                            latestInfo.assetSizeLabel?.let { size ->
-                                Surface(shape = RoundedCornerShape(100.dp), color = pillBg) {
-                                    Text(
-                                        text = size,
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontWeight = FontWeight.Medium,
-                                            fontFeatureSettings = "tnum"
-                                        ),
-                                        color = subTextColor,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
+                        val size = latestInfo.assetSizeLabel
+                        val isUpToDate = status is UpdatesPageStatus.UpToDate
+                        if (isUpToDate || size != null) {
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (isUpToDate) {
+                                    Surface(shape = RoundedCornerShape(100.dp), color = pillBg) {
+                                        Text(
+                                            text = "Version ${BuildConfig.VERSION_NAME}",
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontFeatureSettings = "tnum"
+                                            ),
+                                            color = textColor,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                                size?.let { fileSize ->
+                                    Surface(shape = RoundedCornerShape(100.dp), color = pillBg) {
+                                        Text(
+                                            text = fileSize,
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = FontWeight.Medium,
+                                                fontFeatureSettings = "tnum"
+                                            ),
+                                            color = subTextColor,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -388,7 +391,7 @@ fun AppUpdatesScreen(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     UpdateInfoRow(
                         label = stringResource(R.string.updates_info_version),
-                        value = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                        value = "Version ${BuildConfig.VERSION_NAME}",
                         textColor = textColor,
                         subTextColor = subTextColor
                     )

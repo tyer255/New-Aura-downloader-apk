@@ -147,7 +147,7 @@ internal fun parseGitHubRelease(json: JSONObject): ReleaseInfo? {
     val rawTag = json.optString("tag_name", "").trim()
     val parsedTag = parseBuildTag(rawTag) ?: return null
     val htmlUrl = json.optString("html_url", "").trim()
-    val title = json.optString("name", "").trim().ifEmpty { "Build #${parsedTag.runNumber}" }
+    val title = json.optString("name", "").trim().ifEmpty { "Aura Downloader Update" }
     val notesSummary = cleanReleaseNotes(json.optString("body", ""))
 
     var apkUrl: String? = null

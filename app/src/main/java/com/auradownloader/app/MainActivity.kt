@@ -182,7 +182,9 @@ import android.content.IntentFilter
 import com.airbnb.lottie.compose.*
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 
@@ -397,7 +399,92 @@ enum class Platform(
     LINKEDIN("LinkedIn", Color(0xFF0077B5), Color(0xFF00446B), Color(0xFF00273D), Color(0xFFE0F2FE), Color(0xFFF0F9FF), R.drawable.ic_linkedin),
     TIKTOK("TikTok", Color(0xFF000000), Color(0xFF2A2A2A), Color(0xFF151515), Color(0xFFF1F5F9), Color(0xFFF8FAFC), R.drawable.ic_tiktok),
     FACEBOOK("Facebook", Color(0xFF1877F2), Color(0xFF1A498A), Color(0xFF0F2B52), Color(0xFFDBEAFE), Color(0xFFEFF6FF), R.drawable.ic_facebook),
-    REDDIT("Reddit", Color(0xFFFF4500), Color(0xFF8A2E00), Color(0xFF4D1A00), Color(0xFFFFEDD5), Color(0xFFFFF7ED), R.drawable.ic_reddit)
+    REDDIT("Reddit", Color(0xFFFF4500), Color(0xFF8A2E00), Color(0xFF4D1A00), Color(0xFFFFEDD5), Color(0xFFFFF7ED), R.drawable.ic_reddit),
+    SOUNDCLOUD("SoundCloud", Color(0xFFFF5500), Color(0xFF8A3000), Color(0xFF4A1900), Color(0xFFFFEDD5), Color(0xFFFFF7ED), R.drawable.ic_soundcloud),
+    BILIBILI("Bilibili", Color(0xFF00A1D6), Color(0xFF00516E), Color(0xFF002B3B), Color(0xFFE0F2FE), Color(0xFFF0F9FF), R.drawable.ic_bilibili),
+    TED("TED", Color(0xFFE62B1E), Color(0xFF7D1610), Color(0xFF450B08), Color(0xFFFEE2E2), Color(0xFFFFF1F2), R.drawable.ic_ted),
+    VIMEO("Vimeo", Color(0xFF1AB7EA), Color(0xFF0C5C78), Color(0xFF063242), Color(0xFFE0F2FE), Color(0xFFF0F9FF), R.drawable.ic_vimeo),
+    TWITCH("Twitch", Color(0xFF9146FF), Color(0xFF4A208A), Color(0xFF28104A), Color(0xFFF3E8FF), Color(0xFFFAF5FF), R.drawable.ic_twitch),
+    DAILYMOTION("Dailymotion", Color(0xFF0A0A0A), Color(0xFF242424), Color(0xFF101010), Color(0xFFF3F4F6), Color(0xFFF9FAFB), R.drawable.ic_dailymotion),
+    GIPHY("Giphy", Color(0xFFFF6666), Color(0xFF7D2E42), Color(0xFF421623), Color(0xFFFFE4E6), Color(0xFFFFF1F2), R.drawable.ic_giphy),
+    TENOR("Tenor", Color(0xFF007ADD), Color(0xFF003E73), Color(0xFF00213D), Color(0xFFDBEAFE), Color(0xFFEFF6FF), R.drawable.ic_tenor),
+    APPLE_MUSIC("Apple Music", Color(0xFFFA243C), Color(0xFF8C1124), Color(0xFF4A0713), Color(0xFFFFE4E6), Color(0xFFFFF1F2), R.drawable.ic_apple_music),
+    ARCHIVE("Archive.org", Color(0xFF666666), Color(0xFF3A3A3A), Color(0xFF1E1E1E), Color(0xFFF3F4F6), Color(0xFFF9FAFB), R.drawable.ic_archive),
+    TELEGRAM("Telegram", Color(0xFF26A5E4), Color(0xFF115273), Color(0xFF082B3D), Color(0xFFE0F2FE), Color(0xFFF0F9FF), R.drawable.ic_telegram),
+    AUDIOMACK("Audiomack", Color(0xFFFFA200), Color(0xFF855400), Color(0xFF472D00), Color(0xFFFEF3C7), Color(0xFFFFFBEB), R.drawable.ic_audiomack),
+    WIKIMEDIA("Wikimedia", Color(0xFF006699), Color(0xFF003652), Color(0xFF001C2B), Color(0xFFE0F2FE), Color(0xFFF0F9FF), R.drawable.ic_wikimedia),
+    WIKIPEDIA("Wikipedia", Color(0xFF000000), Color(0xFF262626), Color(0xFF121212), Color(0xFFF3F4F6), Color(0xFFF9FAFB), R.drawable.ic_wikipedia),
+    ODYSEE("Odysee", Color(0xFFEF1970), Color(0xFF7D0C3A), Color(0xFF45061F), Color(0xFFFCE7F3), Color(0xFFFDF2F8), R.drawable.ic_odysee),
+    BITCHUTE("BitChute", Color(0xFFEF4136), Color(0xFF80201A), Color(0xFF45100D), Color(0xFFFEE2E2), Color(0xFFFFF1F2), R.drawable.ic_bitchute),
+    PBS("PBS", Color(0xFF2638C4), Color(0xFF141E6B), Color(0xFF0B103B), Color(0xFFE0E7FF), Color(0xFFEEF2FF), R.drawable.ic_pbs),
+    BBC("BBC", Color(0xFF000000), Color(0xFF262626), Color(0xFF121212), Color(0xFFF3F4F6), Color(0xFFF9FAFB), R.drawable.ic_bbc),
+    GITHUB("GitHub", Color(0xFF181717), Color(0xFF262626), Color(0xFF121212), Color(0xFFF3F4F6), Color(0xFFF9FAFB), R.drawable.ic_github)
+}
+
+private fun isDarkBrandPlatform(platform: Platform): Boolean =
+    platform == Platform.THREADS ||
+        platform == Platform.X ||
+        platform == Platform.TIKTOK ||
+        platform == Platform.DAILYMOTION ||
+        platform == Platform.ARCHIVE ||
+        platform == Platform.WIKIPEDIA ||
+        platform == Platform.BBC ||
+        platform == Platform.GITHUB
+
+fun detectPlatformFromUrl(rawUrl: String): Platform? {
+    val trimmed = rawUrl.trim()
+    if (trimmed.isEmpty()) return null
+    val lower = trimmed.lowercase()
+    if (lower.startsWith("spotify:")) return Platform.SPOTIFY
+
+    val withScheme = if (lower.startsWith("http://") || lower.startsWith("https://")) trimmed else "https://$trimmed"
+    val host = try {
+        android.net.Uri.parse(withScheme).host?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: ""
+    } catch (_: Exception) {
+        ""
+    }
+    val target = host.ifEmpty { lower }
+
+    return when {
+        target.contains("youtube.com") || target.contains("youtu.be") ||
+            target.contains("youtube-nocookie.com") || target.contains("yt.be") -> Platform.YOUTUBE
+        target.contains("instagram.com") || target.contains("instagr.am") ||
+            target == "ig.me" || target.endsWith(".ig.me") -> Platform.INSTAGRAM
+        target.contains("spotify.com") || target.contains("spotify.link") ||
+            target.contains("spoti.fi") -> Platform.SPOTIFY
+        target.contains("snapchat.com") -> Platform.SNAPCHAT
+        target.contains("threads.net") || target.contains("threads.com") -> Platform.THREADS
+        target.contains("pinterest.") || target == "pin.it" || target.endsWith(".pin.it") -> Platform.PINTEREST
+        target == "x.com" || target.endsWith(".x.com") || target.contains("twitter.com") ||
+            target == "t.co" || target.endsWith(".t.co") -> Platform.X
+        target.contains("linkedin.com") || target.contains("lnkd.in") -> Platform.LINKEDIN
+        target.contains("tiktok.com") -> Platform.TIKTOK
+        target.contains("facebook.com") || target.contains("fb.watch") ||
+            target.contains("fb.com") || target.contains("fb.gg") -> Platform.FACEBOOK
+        target.contains("reddit.com") || target.contains("redd.it") ||
+            target.contains("v.redd.it") -> Platform.REDDIT
+        target.contains("soundcloud.com") || target.contains("snd.click") -> Platform.SOUNDCLOUD
+        target.contains("bilibili.com") || target == "b23.tv" || target.endsWith(".b23.tv") -> Platform.BILIBILI
+        target == "ted.com" || target.endsWith(".ted.com") -> Platform.TED
+        target.contains("vimeo.com") -> Platform.VIMEO
+        target.contains("twitch.tv") -> Platform.TWITCH
+        target.contains("dailymotion.com") || target == "dai.ly" || target.endsWith(".dai.ly") -> Platform.DAILYMOTION
+        target.contains("giphy.com") || target == "gph.is" || target.endsWith(".gph.is") -> Platform.GIPHY
+        target.contains("tenor.com") -> Platform.TENOR
+        target.contains("music.apple.com") -> Platform.APPLE_MUSIC
+        target.contains("archive.org") -> Platform.ARCHIVE
+        target == "t.me" || target.endsWith(".t.me") ||
+            target.contains("telegram.me") || target.contains("telegram.org") -> Platform.TELEGRAM
+        target.contains("audiomack.com") -> Platform.AUDIOMACK
+        target.contains("wikimedia.org") -> Platform.WIKIMEDIA
+        target.contains("wikipedia.org") -> Platform.WIKIPEDIA
+        target.contains("odysee.com") -> Platform.ODYSEE
+        target.contains("bitchute.com") -> Platform.BITCHUTE
+        target == "pbs.org" || target.endsWith(".pbs.org") -> Platform.PBS
+        target.contains("bbc.com") || target.contains("bbc.co.uk") -> Platform.BBC
+        target.contains("github.com") -> Platform.GITHUB
+        else -> null
+    }
 }
 
 sealed class Screen(val route: String, val label: String, val icon: ImageVector) {
@@ -411,7 +498,6 @@ sealed class Screen(val route: String, val label: String, val icon: ImageVector)
     object DMCA : Screen("dmca", "DMCA Policy", Icons.Filled.Gavel)
     object CookiePolicy : Screen("cookie_policy", "Cookie Policy", Icons.Filled.Cookie)
     object FAQ : Screen("faq", "FAQ", Icons.Filled.QuestionAnswer)
-    object ContactUs : Screen("contact_us", "Contact Us", Icons.Filled.Email)
     object AppUpdates : Screen("app_updates", "App Updates", Icons.Filled.SystemUpdate)
 }
 
@@ -1447,7 +1533,8 @@ fun Platform3DIcon(
     isDarkMode: Boolean = true
 ) {
     val shape = when (platform) {
-        Platform.PINTEREST, Platform.REDDIT, Platform.FACEBOOK, Platform.SPOTIFY -> CircleShape
+        Platform.PINTEREST, Platform.REDDIT, Platform.FACEBOOK, Platform.SPOTIFY,
+        Platform.TELEGRAM, Platform.PBS, Platform.GITHUB, Platform.WIKIMEDIA -> CircleShape
         else -> RoundedCornerShape(percent = 28)
     }
 
@@ -1468,7 +1555,7 @@ fun Platform3DIcon(
                     colors = listOf(Color(0xFFFF0000), Color(0xFFE60000), Color(0xFFCC0000))
                 )
                 Platform.INSTAGRAM -> Brush.linearGradient(
-                    colors = listOf(Color(0xFF833AB4), Color(0xFFFD1D1D), Color(0xFFFCB045))
+                    colors = listOf(Color(0xFF7638FA), Color(0xFFD300C5), Color(0xFFFF0069), Color(0xFFFF7A00), Color(0xFFFFD600))
                 )
                 Platform.SPOTIFY -> Brush.linearGradient(
                     colors = listOf(Color(0xFF1ED760), Color(0xFF1DB954), Color(0xFF15883E))
@@ -1496,6 +1583,63 @@ fun Platform3DIcon(
                 )
                 Platform.REDDIT -> Brush.linearGradient(
                     colors = listOf(Color(0xFFFF4500), Color(0xFFFF5722), Color(0xFFD83A00))
+                )
+                Platform.SOUNDCLOUD -> Brush.linearGradient(
+                    colors = listOf(Color(0xFFFF7700), Color(0xFFFF5500), Color(0xFFDD4400))
+                )
+                Platform.BILIBILI -> Brush.linearGradient(
+                    colors = listOf(Color(0xFF23ADE5), Color(0xFF00A1D6), Color(0xFF0084B0))
+                )
+                Platform.TED -> Brush.linearGradient(
+                    colors = listOf(Color(0xFFFF3B2E), Color(0xFFE62B1E), Color(0xFFB81E14))
+                )
+                Platform.VIMEO -> Brush.linearGradient(
+                    colors = listOf(Color(0xFF33C7F7), Color(0xFF1AB7EA), Color(0xFF0E94C4))
+                )
+                Platform.TWITCH -> Brush.linearGradient(
+                    colors = listOf(Color(0xFFA970FF), Color(0xFF9146FF), Color(0xFF7028DB))
+                )
+                Platform.DAILYMOTION -> Brush.linearGradient(
+                    colors = listOf(Color(0xFF262626), Color(0xFF0A0A0A), Color(0xFF000000))
+                )
+                Platform.GIPHY -> Brush.linearGradient(
+                    colors = listOf(Color(0xFFFF6666), Color(0xFF9933FF), Color(0xFF00CCFF))
+                )
+                Platform.TENOR -> Brush.linearGradient(
+                    colors = listOf(Color(0xFF259BFF), Color(0xFF007ADD), Color(0xFF005AA8))
+                )
+                Platform.APPLE_MUSIC -> Brush.linearGradient(
+                    colors = listOf(Color(0xFFFB5C74), Color(0xFFFA243C), Color(0xFFFA233B))
+                )
+                Platform.ARCHIVE -> Brush.linearGradient(
+                    colors = listOf(Color(0xFF7A7A7A), Color(0xFF666666), Color(0xFF424242))
+                )
+                Platform.TELEGRAM -> Brush.linearGradient(
+                    colors = listOf(Color(0xFF37AEE2), Color(0xFF26A5E4), Color(0xFF1E96C8))
+                )
+                Platform.AUDIOMACK -> Brush.linearGradient(
+                    colors = listOf(Color(0xFFFFB733), Color(0xFFFFA200), Color(0xFFDB8300))
+                )
+                Platform.WIKIMEDIA -> Brush.linearGradient(
+                    colors = listOf(Color(0xFF0E84C2), Color(0xFF006699), Color(0xFF004C73))
+                )
+                Platform.WIKIPEDIA -> Brush.linearGradient(
+                    colors = listOf(Color(0xFF2B2B2B), Color(0xFF111111), Color(0xFF000000))
+                )
+                Platform.ODYSEE -> Brush.linearGradient(
+                    colors = listOf(Color(0xFFFF4D94), Color(0xFFEF1970), Color(0xFFC4105A))
+                )
+                Platform.BITCHUTE -> Brush.linearGradient(
+                    colors = listOf(Color(0xFFFF5C52), Color(0xFFEF4136), Color(0xFFC72D23))
+                )
+                Platform.PBS -> Brush.linearGradient(
+                    colors = listOf(Color(0xFF3B52E6), Color(0xFF2638C4), Color(0xFF19268F))
+                )
+                Platform.BBC -> Brush.linearGradient(
+                    colors = listOf(Color(0xFF262626), Color(0xFF0D0D0D), Color(0xFF000000))
+                )
+                Platform.GITHUB -> Brush.linearGradient(
+                    colors = listOf(Color(0xFF333333), Color(0xFF181717), Color(0xFF0D0D0D))
                 )
             }
         }
@@ -1644,38 +1788,88 @@ fun MainScreen(
     val revealProgress = remember { Animatable(0f) }
     var revealJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+    val hostWindow = remember(context) {
+        var ctx: android.content.Context? = context
+        while (ctx is android.content.ContextWrapper) {
+            if (ctx is android.app.Activity) break
+            ctx = ctx.baseContext
+        }
+        (ctx as? android.app.Activity)?.window
+    }
+
+    val startThemeReveal: (androidx.compose.ui.graphics.ImageBitmap?, androidx.compose.ui.geometry.Offset) -> Unit = { captured, originPt ->
+        if (captured != null) {
+            revealJob?.cancel()
+            revealOrigin = originPt
+            revealBitmap = captured
+            isDarkMode = !isDarkMode
+            revealJob = themeRevealScope.launch {
+                revealProgress.snapTo(0f)
+                revealProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 680, easing = FastOutSlowInEasing)
+                )
+                revealBitmap = null
+            }
+        } else {
+            isDarkMode = !isDarkMode
+        }
+    }
+
     val toggleThemeWithReveal: (androidx.compose.ui.geometry.Offset?) -> Unit = { origin ->
         val w = rootView.width
         val h = rootView.height
+        val originPt = origin ?: androidx.compose.ui.geometry.Offset(w / 2f, h / 2f)
         if (w > 0 && h > 0) {
-            val captured = try {
-                // Capture at 0.5x RGB_565 (8x less memory & CPU bandwidth) for instant zero-hitch reveal start
-                val scale = 0.5f
-                val bmpW = (w * scale).toInt().coerceAtLeast(1)
-                val bmpH = (h * scale).toInt().coerceAtLeast(1)
-                val bmp = android.graphics.Bitmap.createBitmap(bmpW, bmpH, android.graphics.Bitmap.Config.RGB_565)
-                val canvas = android.graphics.Canvas(bmp)
-                canvas.scale(scale, scale)
-                rootView.draw(canvas)
-                bmp.asImageBitmap()
-            } catch (_: Throwable) {
-                null
-            }
-            if (captured != null) {
-                revealJob?.cancel()
-                revealOrigin = origin ?: androidx.compose.ui.geometry.Offset(w / 2f, h / 2f)
-                revealBitmap = captured
-                isDarkMode = !isDarkMode
-                revealJob = themeRevealScope.launch {
-                    revealProgress.snapTo(0f)
-                    revealProgress.animateTo(
-                        targetValue = 1f,
-                        animationSpec = tween(durationMillis = 680, easing = FastOutSlowInEasing)
-                    )
-                    revealBitmap = null
+            val scale = 0.5f
+            val bmpW = (w * scale).toInt().coerceAtLeast(1)
+            val bmpH = (h * scale).toInt().coerceAtLeast(1)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O && hostWindow != null) {
+                // Hardware-accelerated GPU framebuffer copy (zero RippleDrawable software-canvas errors & zero main-thread hitch)
+                val loc = IntArray(2)
+                rootView.getLocationInWindow(loc)
+                val srcRect = android.graphics.Rect(loc[0], loc[1], loc[0] + w, loc[1] + h)
+                val bmp = try {
+                    android.graphics.Bitmap.createBitmap(bmpW, bmpH, android.graphics.Bitmap.Config.RGB_565)
+                } catch (_: Throwable) {
+                    null
+                }
+                if (bmp != null) {
+                    try {
+                        android.view.PixelCopy.request(
+                            hostWindow,
+                            srcRect,
+                            bmp,
+                            { resultCode ->
+                                if (resultCode == android.view.PixelCopy.SUCCESS) {
+                                    startThemeReveal(bmp.asImageBitmap(), originPt)
+                                } else {
+                                    bmp.recycle()
+                                    startThemeReveal(null, originPt)
+                                }
+                            },
+                            mainHandler
+                        )
+                    } catch (_: Throwable) {
+                        bmp.recycle()
+                        startThemeReveal(null, originPt)
+                    }
+                } else {
+                    startThemeReveal(null, originPt)
                 }
             } else {
-                isDarkMode = !isDarkMode
+                // Legacy API 24-25 fallback (STYLE_PATTERNED ripple does not exist below API 31)
+                val captured = try {
+                    val bmp = android.graphics.Bitmap.createBitmap(bmpW, bmpH, android.graphics.Bitmap.Config.RGB_565)
+                    val canvas = android.graphics.Canvas(bmp)
+                    canvas.scale(scale, scale)
+                    rootView.draw(canvas)
+                    bmp.asImageBitmap()
+                } catch (_: Throwable) {
+                    null
+                }
+                startThemeReveal(captured, originPt)
             }
         } else {
             isDarkMode = !isDarkMode
@@ -1691,8 +1885,7 @@ fun MainScreen(
             Screen.Terms.route,
             Screen.DMCA.route,
             Screen.CookiePolicy.route,
-            Screen.FAQ.route,
-            Screen.ContactUs.route
+            Screen.FAQ.route
         )
     }
     if (!showWelcome) {
@@ -1843,7 +2036,6 @@ fun MainScreen(
                 composable(Screen.DMCA.route) { DMCAScreen(isDarkMode, { navController.popBackStack() }) }
                 composable(Screen.CookiePolicy.route) { CookiePolicyScreen(isDarkMode, { navController.popBackStack() }) }
                 composable(Screen.FAQ.route) { FAQScreen(isDarkMode, { navController.popBackStack() }) }
-                composable(Screen.ContactUs.route) { ContactUsScreen(isDarkMode, { navController.popBackStack() }) }
                 composable(Screen.AppUpdates.route) { AppUpdatesScreen(isDarkMode = isDarkMode, onBack = { navController.popBackStack() }) }
             }
         }
@@ -2061,6 +2253,7 @@ fun HomeScreen(
             val sharedUrl = incomingSharedUrl
             onSharedUrlConsumed()
             url = sharedUrl
+            detectPlatformFromUrl(sharedUrl)?.let { if (it != selectedPlatform) onPlatformSelected(it) }
             Toast.makeText(context, "⚡ Link received! Extracting automatically...", Toast.LENGTH_SHORT).show()
             coroutineScope.launch {
                 extractionProgress = 0f
@@ -2120,14 +2313,12 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Image(painter = painterResource(id = R.drawable.app_logo), contentDescription = "App Logo", modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Fit)
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column {
-                        Text("AURA", color = textColor, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium, letterSpacing = 1.sp)
-                        Text("DOWNLOADER", color = textColor, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelSmall, letterSpacing = 1.sp)
-                    }
-                }
+                AuraAnimatedHeaderLogo(
+                    isDarkMode = isDarkMode,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp)
+                )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     IconButton(
                         onClick = { showNotificationsSheet = true },
@@ -2182,14 +2373,16 @@ fun HomeScreen(
             AnimatedContent(
                 targetState = selectedPlatform,
                 transitionSpec = {
-                    (fadeIn(tween(260, easing = FastOutSlowInEasing)) +
-                        scaleIn(initialScale = 0.82f, animationSpec = tween(280, easing = FastOutSlowInEasing))) togetherWith
-                        (fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                            scaleOut(targetScale = 0.88f, animationSpec = tween(180, easing = FastOutSlowInEasing)))
+                    (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                        scaleIn(initialScale = 0.84f, animationSpec = OpenUiSprings.Snappy) +
+                        slideInVertically(animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow)) { it / 7 }) togetherWith
+                        (fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                            scaleOut(targetScale = 0.90f, animationSpec = tween(150, easing = FastOutSlowInEasing)) +
+                            slideOutVertically(animationSpec = tween(150, easing = FastOutSlowInEasing)) { -it / 10 })
                 },
                 label = "selected_platform_hero"
             ) { activePlatform ->
-                val isDarkBrand = activePlatform == Platform.THREADS || activePlatform == Platform.X || activePlatform == Platform.TIKTOK
+                val isDarkBrand = isDarkBrandPlatform(activePlatform)
                 val glowColor = if (isDarkBrand) {
                     if (isDarkMode) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.14f)
                 } else {
@@ -2229,37 +2422,140 @@ fun HomeScreen(
             Text("Paste link and save high quality media\nfrom your favorite platforms", color = subTextColor, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
             Spacer(modifier = Modifier.height(28.dp))
 
-            // Main URL Input Bar
+            // Main URL Input Bar (open-ui: focus anchor, single-shot sweep on link detect, icon & action morph)
+            var isUrlFocused by remember { mutableStateOf(false) }
+            val urlDetectedPlatform = remember(url) { detectPlatformFromUrl(url) }
+            val inputScale by animateFloatAsState(
+                targetValue = if (isUrlFocused) 1.012f else 1f,
+                animationSpec = OpenUiSprings.Snappy,
+                label = "url_input_focus_scale"
+            )
+            val isDarkSelected = isDarkBrandPlatform(selectedPlatform)
+            val inputAccentColor = if (isDarkSelected) {
+                if (isDarkMode) Color.White.copy(alpha = 0.65f) else Color(0xFF0F172A).copy(alpha = 0.65f)
+            } else {
+                selectedPlatform.brandColor
+            }
+            val inputBorderColor by animateColorAsState(
+                targetValue = when {
+                    urlDetectedPlatform != null -> inputAccentColor.copy(alpha = 0.72f)
+                    isUrlFocused -> inputAccentColor.copy(alpha = 0.48f)
+                    else -> glassBorder
+                },
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                label = "url_input_border"
+            )
             Box(
-                modifier = Modifier.fillMaxWidth().height(60.dp).clip(RoundedCornerShape(30.dp)).background(glassBg).border(1.dp, glassBorder, RoundedCornerShape(30.dp)).padding(horizontal = 8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(60.dp)
+                    .graphicsLayer {
+                        scaleX = inputScale
+                        scaleY = inputScale
+                    }
+                    .clip(RoundedCornerShape(30.dp))
+                    .background(glassBg)
+                    .openUiTriggerSweep(triggerKey = urlDetectedPlatform, tint = inputAccentColor)
+                    .border(if (isUrlFocused || urlDetectedPlatform != null) 1.25.dp else 1.dp, inputBorderColor, RoundedCornerShape(30.dp))
+                    .padding(horizontal = 8.dp),
                 contentAlignment = Alignment.CenterStart
             ) {
                 Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Icon(Icons.Filled.Link, null, tint = subTextColor)
-                    Spacer(modifier = Modifier.width(12.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    AnimatedContent(
+                        targetState = urlDetectedPlatform,
+                        transitionSpec = {
+                            (fadeIn(tween(180)) + scaleIn(initialScale = 0.75f, animationSpec = OpenUiSprings.Tactile)) togetherWith
+                                (fadeOut(tween(130)) + scaleOut(targetScale = 0.8f))
+                        },
+                        label = "url_leading_icon"
+                    ) { matched ->
+                        Box(modifier = Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+                            if (matched != null) {
+                                Platform3DIcon(platform = matched, modifier = Modifier.size(26.dp), isDarkMode = isDarkMode)
+                            } else {
+                                Icon(Icons.Filled.Link, null, tint = if (isUrlFocused) inputAccentColor else subTextColor)
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
                     Box(modifier = Modifier.weight(1f)) {
                         if (url.isEmpty()) Text("Paste video URL here...", color = subTextColor, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        BasicTextField(value = url, onValueChange = { url = it; if (it.length > 5) warmUpBackend() }, textStyle = MaterialTheme.typography.bodyLarge.copy(color = textColor), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        BasicTextField(
+                            value = url,
+                            onValueChange = { newValue ->
+                                url = newValue
+                                detectPlatformFromUrl(newValue)?.let { if (it != selectedPlatform) onPlatformSelected(it) }
+                                if (newValue.length > 5) warmUpBackend()
+                            },
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = textColor),
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onFocusChanged { isUrlFocused = it.isFocused }
+                        )
                     }
-                    if (url.isNotEmpty()) IconButton(onClick = { url = ""; result = null; extractionProgress = 0f }) { Icon(Icons.Filled.Clear, "Clear", tint = subTextColor) }
-
-                    else {
-
-                        IconButton(onClick = { clipboardManager.getText()?.text?.let { url = it; result = null; extractionProgress = 0f; if (it.length > 5) warmUpBackend() } }, modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(Color.White.copy(0.15f)).size(44.dp)) {
-                            Icon(Icons.Filled.ContentPaste, null, tint = textColor, modifier = Modifier.size(20.dp))
+                    AnimatedContent(
+                        targetState = url.isNotEmpty(),
+                        transitionSpec = {
+                            (fadeIn(tween(160)) + scaleIn(initialScale = 0.78f, animationSpec = OpenUiSprings.Tactile)) togetherWith
+                                (fadeOut(tween(120)) + scaleOut(targetScale = 0.78f))
+                        },
+                        label = "url_trailing_action"
+                    ) { hasText ->
+                        if (hasText) {
+                            IconButton(
+                                onClick = { url = ""; result = null; extractionProgress = 0f },
+                                modifier = Modifier.openUiSpringPress(pressedScale = 0.88f)
+                            ) {
+                                Icon(Icons.Filled.Clear, "Clear", tint = subTextColor)
+                            }
+                        } else {
+                            IconButton(
+                                onClick = {
+                                    clipboardManager.getText()?.text?.let { pasted ->
+                                        url = pasted
+                                        result = null
+                                        extractionProgress = 0f
+                                        detectPlatformFromUrl(pasted)?.let { if (it != selectedPlatform) onPlatformSelected(it) }
+                                        if (pasted.length > 5) warmUpBackend()
+                                    }
+                                },
+                                modifier = Modifier.openUiSpringPress(pressedScale = 0.88f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (isDarkMode) Color.White.copy(0.14f) else Color(0xFF0F172A).copy(0.08f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Filled.ContentPaste, "Paste link", tint = textColor, modifier = Modifier.size(19.dp))
+                                }
+                            }
                         }
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(12.dp))
-            AnimatedVisibility(visible = detectedClipboardUrl != null && url.isEmpty()) {
+            val clipboardPlatform = remember(detectedClipboardUrl) {
+                detectedClipboardUrl?.let { detectPlatformFromUrl(it) }
+            }
+            AnimatedVisibility(
+                visible = detectedClipboardUrl != null && url.isEmpty(),
+                enter = fadeIn(tween(200)) +
+                    slideInVertically(animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow)) { -it / 2 } +
+                    scaleIn(initialScale = 0.94f, animationSpec = OpenUiSprings.Snappy),
+                exit = fadeOut(tween(150)) + shrinkVertically(tween(180))
+            ) {
+                val bannerAccent = clipboardPlatform?.takeIf { !isDarkBrandPlatform(it) }?.brandColor ?: Color(0xFF38BDF8)
                 Surface(
                     onClick = {
                         detectedClipboardUrl?.let { link ->
                             url = link
                             detectedClipboardUrl = null
+                            detectPlatformFromUrl(link)?.let { if (it != selectedPlatform) onPlatformSelected(it) }
                             Toast.makeText(context, "⚡ Link pasted! Extracting...", Toast.LENGTH_SHORT).show()
                             coroutineScope.launch {
                                 extractionProgress = 0f
@@ -2295,8 +2591,11 @@ fun HomeScreen(
                     },
                     shape = RoundedCornerShape(16.dp),
                     color = Color(0xFF1E293B),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.5f)),
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
+                    border = androidx.compose.foundation.BorderStroke(1.dp, bannerAccent.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp)
+                        .openUiSpringPress(pressedScale = 0.96f)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -2304,14 +2603,24 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Filled.FlashOn, null, tint = Color(0xFF38BDF8), modifier = Modifier.size(20.dp))
+                            if (clipboardPlatform != null) {
+                                Platform3DIcon(platform = clipboardPlatform, modifier = Modifier.size(30.dp), isDarkMode = true)
+                            } else {
+                                Icon(Icons.Filled.FlashOn, null, tint = bannerAccent, modifier = Modifier.size(20.dp))
+                            }
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
-                                Text("Copied Link Detected", color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                Text(
+                                    clipboardPlatform?.let { "${it.displayName.split(" ")[0]} Link Detected" } ?: "Copied Link Detected",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
                                 Text(detectedClipboardUrl ?: "", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
-                        Text("Auto-Download >", color = Color(0xFF38BDF8), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Extract >", color = bannerAccent, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -2326,24 +2635,66 @@ fun HomeScreen(
             }
             Spacer(modifier = Modifier.height(16.dp))
 
-            LazyRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            val platformRowState = rememberLazyListState()
+            LaunchedEffect(selectedPlatform) {
+                val idx = Platform.entries.indexOf(selectedPlatform)
+                if (idx >= 0) {
+                    platformRowState.animateScrollToItem(index = (idx - 1).coerceAtLeast(0))
+                }
+            }
+            LazyRow(
+                state = platformRowState,
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+            ) {
                 items(Platform.entries, key = { it.name }) { platform ->
                     val isSelected = platform == selectedPlatform
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onPlatformSelected(platform) }) {
-                        val shadowElevation = if (isSelected) 16.dp else 0.dp
+                    val chipScale by animateFloatAsState(
+                        targetValue = if (isSelected) 1.05f else 1f,
+                        animationSpec = OpenUiSprings.Tactile,
+                        label = "platform_chip_scale"
+                    )
+                    val chipBg by animateColorAsState(
+                        targetValue = if (isSelected) platform.brandColor.copy(alpha = 0.18f) else glassBg,
+                        animationSpec = tween(220, easing = FastOutSlowInEasing),
+                        label = "platform_chip_bg"
+                    )
+                    val chipBorder by animateColorAsState(
+                        targetValue = if (isSelected) platform.brandColor.copy(alpha = 0.65f) else glassBorder,
+                        animationSpec = tween(220, easing = FastOutSlowInEasing),
+                        label = "platform_chip_border"
+                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .openUiSpringPress(pressedScale = 0.91f)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { onPlatformSelected(platform) }
+                    ) {
                         Box(
                             modifier = Modifier
                                 .size(64.dp)
-                                .shadow(shadowElevation, RoundedCornerShape(16.dp), ambientColor = platform.brandColor, spotColor = platform.brandColor)
+                                .graphicsLayer {
+                                    scaleX = chipScale
+                                    scaleY = chipScale
+                                }
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(if (isSelected) platform.brandColor.copy(0.15f) else glassBg)
-                                .border(1.dp, if (isSelected) platform.brandColor.copy(0.5f) else glassBorder, RoundedCornerShape(16.dp)),
+                                .background(chipBg)
+                                .border(if (isSelected) 1.5.dp else 1.dp, chipBorder, RoundedCornerShape(16.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Platform3DIcon(platform = platform, modifier = Modifier.size(40.dp), isDarkMode = isDarkMode)
                         }
                         Spacer(modifier = Modifier.height(8.dp))
-                        Text(platform.displayName.split(" ")[0], color = if (isSelected) textColor else subTextColor, style = MaterialTheme.typography.labelSmall, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal)
+                        Text(
+                            platform.displayName.split(" ")[0],
+                            color = if (isSelected) textColor else subTextColor,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                        )
                     }
                 }
             }
@@ -2442,7 +2793,16 @@ fun HomeScreen(
             Spacer(modifier = Modifier.height(24.dp))
             
             // Recent Downloads
-            Box(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(glassBg).border(1.dp, glassBorder, RoundedCornerShape(16.dp)).clickable { showHistory = true }.padding(16.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .openUiSpringPress(pressedScale = 0.97f)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(glassBg)
+                    .border(1.dp, glassBorder, RoundedCornerShape(16.dp))
+                    .clickable { showHistory = true }
+                    .padding(16.dp)
+            ) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(0.05f)), contentAlignment = Alignment.Center) {
@@ -2486,8 +2846,12 @@ fun HomeScreen(
 
             androidx.compose.animation.AnimatedVisibility(
                 visible = result != null && !isDownloading,
-                enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(),
-                exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut()
+                enter = androidx.compose.animation.expandVertically(
+                    animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
+                ) + slideInVertically(
+                    animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMediumLow)
+                ) { it / 8 } + fadeIn(tween(220, easing = FastOutSlowInEasing)),
+                exit = androidx.compose.animation.shrinkVertically(tween(180)) + fadeOut(tween(140))
             ) {
                 result?.let { r ->
                     if (r.success) {
@@ -2575,7 +2939,7 @@ fun HomeScreen(
                                         videoUrl = previewVideoCandidate.url,
                                         thumbnailUrl = finalThumbnail,
                                         badgeLabel = previewVideoCandidate.badgeLabel,
-                                        accentColor = if (selectedPlatform == Platform.THREADS || selectedPlatform == Platform.X || selectedPlatform == Platform.TIKTOK) {
+                                        accentColor = if (isDarkBrandPlatform(selectedPlatform)) {
                                             Color(0xFF10B981)
                                         } else {
                                             selectedPlatform.brandColor
@@ -2888,7 +3252,7 @@ fun HomeScreen(
                             Spacer(modifier = Modifier.height(10.dp))
 
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                val isDarkBrandFill = selectedPlatform == Platform.THREADS || selectedPlatform == Platform.X || selectedPlatform == Platform.TIKTOK
+                                val isDarkBrandFill = isDarkBrandPlatform(selectedPlatform)
                                 val isLightBrandFill = selectedPlatform == Platform.SNAPCHAT
                                 val downloadFillColor = if (isDarkBrandFill) Color(0xFF10B981) else selectedPlatform.brandColor
                                 r.qualities.forEach { q ->
@@ -3242,11 +3606,19 @@ fun PlatformsScreen(isDarkMode: Boolean, onSelectPlatform: (Platform) -> Unit) {
             Spacer(modifier = Modifier.height(16.dp))
             Text("Supported Platforms", color = textColor, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(8.dp))
-            Text("Download videos and audio from all major platforms in original quality.", color = subTextColor, style = MaterialTheme.typography.bodyMedium)
+            Text("Download videos, photos, and audio from all ${Platform.entries.size} supported platforms in original quality.", color = subTextColor, style = MaterialTheme.typography.bodyMedium)
             Spacer(modifier = Modifier.height(20.dp))
             LazyVerticalGrid(columns = GridCells.Fixed(2), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 100.dp)) {
                 items(Platform.entries, key = { it.name }) { platform ->
-                    Card(modifier = Modifier.fillMaxWidth().clickable { onSelectPlatform(platform) }, colors = CardDefaults.cardColors(containerColor = glassBg), shape = RoundedCornerShape(24.dp), border = androidx.compose.foundation.BorderStroke(1.dp, glassBorder)) {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .openUiSpringPress(pressedScale = 0.95f)
+                            .clickable { onSelectPlatform(platform) },
+                        colors = CardDefaults.cardColors(containerColor = glassBg),
+                        shape = RoundedCornerShape(24.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, glassBorder)
+                    ) {
                         Column(modifier = Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                             Platform3DIcon(platform = platform, modifier = Modifier.size(60.dp), isDarkMode = isDarkMode)
                             Spacer(modifier = Modifier.height(12.dp))
@@ -3306,21 +3678,7 @@ fun SettingsScreen(isDarkMode: Boolean, onToggleDarkMode: (Offset?) -> Unit, onN
                         )
                     }
                     HorizontalDivider(color = glassBorder)
-                    Row(modifier = Modifier.fillMaxWidth().clickable { 
-                        context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://youtube.com/@mridulgaming-_-official-800?si=zZaB5VOE2Cj5olFl")))
-                    }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(modifier = Modifier.size(36.dp).clip(CircleShape).background(Color(0xFFFF0000)), contentAlignment = Alignment.Center) {
-                            Icon(painterResource(id = R.drawable.ic_youtube), "YouTube", tint = Color.White, modifier = Modifier.size(20.dp))
-                        }
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Column {
-                            Text("Support Us - Subscribe", color = textColor, fontWeight = FontWeight.Bold)
-                            Text("Subscribe to our channel to support development", color = subTextColor, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-
-                    HorizontalDivider(color = glassBorder)
-                    SettingItem(isDarkMode, Icons.Filled.Info, "About Aura Downloader", "Version 1.0.0") {
+                    SettingItem(isDarkMode, Icons.Filled.Info, "About Aura Downloader", "Version ${BuildConfig.VERSION_NAME}") {
                         onNavigate(Screen.About.route)
                     }
                     HorizontalDivider(color = glassBorder)
@@ -3328,8 +3686,7 @@ fun SettingsScreen(isDarkMode: Boolean, onToggleDarkMode: (Offset?) -> Unit, onN
                         isDarkMode = isDarkMode,
                         icon = Icons.Filled.SystemUpdate,
                         title = androidx.compose.ui.res.stringResource(R.string.settings_updates_title),
-                        subtitle = getInstalledCiBuildTag()?.let { "Build #${it.runNumber} • ${androidx.compose.ui.res.stringResource(R.string.settings_updates_subtitle)}" }
-                            ?: androidx.compose.ui.res.stringResource(R.string.settings_updates_subtitle),
+                        subtitle = "Version ${BuildConfig.VERSION_NAME} • ${androidx.compose.ui.res.stringResource(R.string.settings_updates_subtitle)}",
                         modifier = Modifier.testTag("settings_app_updates_item")
                     ) {
                         onNavigate(Screen.AppUpdates.route)
@@ -3355,10 +3712,6 @@ fun SettingsScreen(isDarkMode: Boolean, onToggleDarkMode: (Offset?) -> Unit, onN
                         onNavigate(Screen.FAQ.route)
                     }
                     HorizontalDivider(color = glassBorder)
-                    SettingItem(isDarkMode, Icons.Filled.Email, "Contact Us", "Get in touch with support") {
-                        onNavigate(Screen.ContactUs.route)
-                    }
-                    HorizontalDivider(color = glassBorder)
                     SettingItem(isDarkMode, Icons.Filled.Share, "Share App", "Share with your friends") {
                         val sendIntent: Intent = Intent().apply {
                             action = Intent.ACTION_SEND
@@ -3373,11 +3726,6 @@ fun SettingsScreen(isDarkMode: Boolean, onToggleDarkMode: (Offset?) -> Unit, onN
             Spacer(modifier = Modifier.height(100.dp))
             Column(modifier = Modifier.fillMaxWidth().padding(0.dp, 0.dp, 0.dp, 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("All right reserved by @AURA-DOWNLOADER-APP", color = subTextColor, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(buildAnnotatedString {
-                    append("MADE BY = MRIDUL ")
-                    withStyle(style = SpanStyle(color = Color(0xFFFF0000))) { append("❤️") }
-                }, color = textColor, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
             }
         }
     }
