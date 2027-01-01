@@ -36,12 +36,6 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.auradownloader.yhjxqz"
-    minSdk = 24
-    targetSdk = 36
-    versionCode = currentVersionCode
-    versionName = currentVersionName
-
     val ciGithubRepo = ((project.findProperty("githubRepo") as? String)
       ?: System.getenv("GITHUB_REPOSITORY"))
       ?.trim()
@@ -52,6 +46,12 @@ android {
       ?: System.getenv("GITHUB_RUN_NUMBER"))?.toIntOrNull() ?: 0
     val ciBuildAttempt = ((project.findProperty("githubBuildAttempt") as? String)
       ?: System.getenv("GITHUB_RUN_ATTEMPT"))?.toIntOrNull() ?: 0
+
+    applicationId = "com.aistudio.auradownloader.yhjxqz"
+    minSdk = 24
+    targetSdk = 36
+    versionCode = if (ciBuildNumber > 0) currentVersionCode + ciBuildNumber else currentVersionCode
+    versionName = currentVersionName
 
     buildConfigField("String", "GITHUB_REPO", "\"$safeGithubRepo\"")
     buildConfigField("int", "GITHUB_BUILD_NUMBER", ciBuildNumber.toString())

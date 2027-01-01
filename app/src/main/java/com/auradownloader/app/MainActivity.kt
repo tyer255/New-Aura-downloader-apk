@@ -68,6 +68,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 
 import androidx.compose.foundation.lazy.items
 
@@ -1894,21 +1895,21 @@ fun MainScreen(
 
     val currentRoute = currentDestination?.route
     val isHomeRoute = currentRoute == Screen.Home.route
-    val backgroundBrush = remember(isDarkMode, isHomeRoute, selectedPlatform) {
-        if (isDarkMode) {
-            if (isHomeRoute) {
-                Brush.verticalGradient(listOf(selectedPlatform.startColorDark, selectedPlatform.endColorDark, Color(0xFF000000)))
-            } else {
-                Brush.verticalGradient(listOf(Color(0xFF262626), Color(0xFF171717), Color(0xFF000000)))
-            }
-        } else {
-            if (isHomeRoute) {
-                Brush.verticalGradient(listOf(selectedPlatform.startColorLight, selectedPlatform.endColorLight, Color(0xFFFAFAFA)))
-            } else {
-                Brush.verticalGradient(listOf(Color(0xFFF5F5F5), Color(0xFFFAFAFA), Color(0xFFFFFFFF)))
-            }
-        }
+    val navEase = remember { CubicBezierEasing(0.16f, 1f, 0.3f, 1f) }
+    val bgStartTarget = if (isDarkMode) {
+        if (isHomeRoute) selectedPlatform.startColorDark else Color(0xFF262626)
+    } else {
+        if (isHomeRoute) selectedPlatform.startColorLight else Color(0xFFF5F5F5)
     }
+    val bgMidTarget = if (isDarkMode) {
+        if (isHomeRoute) selectedPlatform.endColorDark else Color(0xFF171717)
+    } else {
+        if (isHomeRoute) selectedPlatform.endColorLight else Color(0xFFFAFAFA)
+    }
+    val bgEndTarget = if (isDarkMode) Color(0xFF000000) else Color(0xFFFFFFFF)
+    val bgStartColor by animateColorAsState(bgStartTarget, tween(360, easing = navEase), label = "bg_start")
+    val bgMidColor by animateColorAsState(bgMidTarget, tween(360, easing = navEase), label = "bg_mid")
+    val bgEndColor by animateColorAsState(bgEndTarget, tween(360, easing = navEase), label = "bg_end")
 
     val tabOrder = remember {
         mapOf(
@@ -1917,7 +1918,6 @@ fun MainScreen(
             Screen.Settings.route to 2
         )
     }
-    val navEase = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
 
     Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
@@ -1948,7 +1948,13 @@ fun MainScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(backgroundBrush)
+                .drawBehind {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(bgStartColor, bgMidColor, bgEndColor)
+                        )
+                    )
+                }
                 .padding(innerPadding)
         ) {
             NavHost(
@@ -1959,13 +1965,15 @@ fun MainScreen(
                     val toIdx = tabOrder[targetState.destination.route]
                     if (fromIdx != null && toIdx != null) {
                         val dir = if (toIdx >= fromIdx) 1 else -1
-                        slideInHorizontally(tween(240, easing = navEase)) { it / 6 * dir } +
-                            fadeIn(tween(200, easing = navEase))
+                        slideInHorizontally(tween(360, easing = navEase)) { (it * 0.22f).toInt() * dir } +
+                            fadeIn(tween(260, easing = navEase)) +
+                            scaleIn(initialScale = 0.96f, animationSpec = tween(360, easing = navEase))
                     } else {
                         slideIntoContainer(
                             AnimatedContentTransitionScope.SlideDirection.Left,
-                            animationSpec = tween(260, easing = navEase)
-                        ) + fadeIn(tween(180))
+                            animationSpec = tween(340, easing = navEase)
+                        ) + fadeIn(tween(240, easing = navEase)) +
+                            scaleIn(initialScale = 0.97f, animationSpec = tween(340, easing = navEase))
                     }
                 },
                 exitTransition = {
@@ -1973,13 +1981,15 @@ fun MainScreen(
                     val toIdx = tabOrder[targetState.destination.route]
                     if (fromIdx != null && toIdx != null) {
                         val dir = if (toIdx >= fromIdx) -1 else 1
-                        slideOutHorizontally(tween(220, easing = navEase)) { it / 8 * dir } +
-                            fadeOut(tween(160, easing = navEase))
+                        slideOutHorizontally(tween(280, easing = navEase)) { (it * 0.14f).toInt() * dir } +
+                            fadeOut(tween(200, easing = navEase)) +
+                            scaleOut(targetScale = 0.97f, animationSpec = tween(280, easing = navEase))
                     } else {
                         slideOutOfContainer(
                             AnimatedContentTransitionScope.SlideDirection.Left,
-                            animationSpec = tween(240, easing = navEase)
-                        ) + fadeOut(tween(160))
+                            animationSpec = tween(280, easing = navEase)
+                        ) + fadeOut(tween(180, easing = navEase)) +
+                            scaleOut(targetScale = 0.96f, animationSpec = tween(280, easing = navEase))
                     }
                 },
                 popEnterTransition = {
@@ -1987,13 +1997,15 @@ fun MainScreen(
                     val toIdx = tabOrder[targetState.destination.route]
                     if (fromIdx != null && toIdx != null) {
                         val dir = if (toIdx >= fromIdx) 1 else -1
-                        slideInHorizontally(tween(240, easing = navEase)) { it / 6 * dir } +
-                            fadeIn(tween(200, easing = navEase))
+                        slideInHorizontally(tween(360, easing = navEase)) { (it * 0.22f).toInt() * dir } +
+                            fadeIn(tween(260, easing = navEase)) +
+                            scaleIn(initialScale = 0.96f, animationSpec = tween(360, easing = navEase))
                     } else {
                         slideIntoContainer(
                             AnimatedContentTransitionScope.SlideDirection.Right,
-                            animationSpec = tween(260, easing = navEase)
-                        ) + fadeIn(tween(180))
+                            animationSpec = tween(340, easing = navEase)
+                        ) + fadeIn(tween(240, easing = navEase)) +
+                            scaleIn(initialScale = 0.97f, animationSpec = tween(340, easing = navEase))
                     }
                 },
                 popExitTransition = {
@@ -2001,13 +2013,15 @@ fun MainScreen(
                     val toIdx = tabOrder[targetState.destination.route]
                     if (fromIdx != null && toIdx != null) {
                         val dir = if (toIdx >= fromIdx) -1 else 1
-                        slideOutHorizontally(tween(220, easing = navEase)) { it / 8 * dir } +
-                            fadeOut(tween(160, easing = navEase))
+                        slideOutHorizontally(tween(280, easing = navEase)) { (it * 0.14f).toInt() * dir } +
+                            fadeOut(tween(200, easing = navEase)) +
+                            scaleOut(targetScale = 0.97f, animationSpec = tween(280, easing = navEase))
                     } else {
                         slideOutOfContainer(
                             AnimatedContentTransitionScope.SlideDirection.Right,
-                            animationSpec = tween(240, easing = navEase)
-                        ) + fadeOut(tween(160))
+                            animationSpec = tween(280, easing = navEase)
+                        ) + fadeOut(tween(180, easing = navEase)) +
+                            scaleOut(targetScale = 0.96f, animationSpec = tween(280, easing = navEase))
                     }
                 }
             ) {
@@ -2041,24 +2055,75 @@ fun MainScreen(
         }
     }
 
-    AnimatedVisibility(
-        visible = showWelcome,
-        enter = EnterTransition.None,
-        exit = slideOutVertically(
-            targetOffsetY = { fullHeight -> -fullHeight },
-            animationSpec = tween(durationMillis = 460, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
-        ),
-        modifier = Modifier
-            .fillMaxSize()
-            .zIndex(10f)
-    ) {
-        WelcomeScreen(
-            onGetStarted = { chosenPlatform ->
-                PreferencesHelper.setOnboardingCompleted(context)
-                selectedPlatform = chosenPlatform
-                showWelcome = false
-            }
+    var isWelcomeShutterOpening by remember { mutableStateOf(false) }
+    val welcomeShutterProgress = remember { Animatable(0f) }
+    LaunchedEffect(isWelcomeShutterOpening) {
+        if (isWelcomeShutterOpening && showWelcome) {
+            // Wait one vsync so the pre-captured snapshot bitmap is already on-screen before moving.
+            withFrameNanos { }
+            welcomeShutterProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = 950,
+                    easing = CubicBezierEasing(0.45f, 0f, 0.15f, 1f)
+                )
+            )
+            showWelcome = false
+        }
+    }
+
+    if (showWelcome) {
+        // Subtle shadow scrim over Home that fades out as the shutter rolls up.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(9f)
+                .graphicsLayer {
+                    val p = welcomeShutterProgress.value
+                    alpha = (1f - p).coerceIn(0f, 1f) * 0.55f
+                }
+                .background(Color.Black)
         )
+
+        // Full-screen shutter container translated purely in the GPU graphicsLayer phase.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(10f)
+                .graphicsLayer {
+                    translationY = -welcomeShutterProgress.value * size.height
+                }
+        ) {
+            WelcomeScreen(
+                onGetStarted = { chosenPlatform ->
+                    PreferencesHelper.setOnboardingCompleted(context)
+                    selectedPlatform = chosenPlatform
+                    if (!isWelcomeShutterOpening) {
+                        isWelcomeShutterOpening = true
+                    }
+                }
+            )
+            // Subtle tactile bottom edge lip while the shutter lifts upward.
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .graphicsLayer {
+                        val p = welcomeShutterProgress.value
+                        alpha = if (p > 0.005f && p < 0.995f) 0.55f else 0f
+                    }
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.08f),
+                                Color.White.copy(alpha = 0.45f),
+                                Color.White.copy(alpha = 0.08f)
+                            )
+                        )
+                    )
+            )
+        }
     }
 
     // Circular theme reveal overlay matching Din Raat Toggle (reuses Path — zero GC churn per frame)
@@ -3432,20 +3497,40 @@ fun HomeScreen(
     }
 
     if (showHistory) {
+        val historySheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         androidx.compose.material3.ModalBottomSheet(
             onDismissRequest = { showHistory = false },
+            sheetState = historySheetState,
             containerColor = if (isDarkMode) Color(0xFF0F172A) else Color.White
         ) {
             Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                Text("Recent Downloads", color = textColor, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(
+                    "Recent Downloads",
+                    color = textColor,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.openUiStaggeredArrival(index = 0, offsetYDp = 12f)
+                )
                 Spacer(modifier = Modifier.height(16.dp))
                 if (historyList.value.isEmpty()) {
-                    Text("No recent downloads.", color = subTextColor, modifier = Modifier.padding(16.dp))
+                    Text(
+                        "No recent downloads.",
+                        color = subTextColor,
+                        modifier = Modifier
+                            .padding(16.dp)
+                            .openUiStaggeredArrival(index = 1, offsetYDp = 12f)
+                    )
                 } else {
                     androidx.compose.foundation.lazy.LazyColumn {
                         items(historyList.value.size) { i ->
                             val item = historyList.value[i]
-                            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .openUiStaggeredArrival(index = (i + 1).coerceAtMost(7), offsetYDp = 14f)
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Box(modifier = Modifier.size(60.dp).clip(RoundedCornerShape(8.dp)).background(glassBorder)) {
                                     val thumb = item.optString("thumbnailUrl")
                                     if (thumb.isNotEmpty()) {
@@ -3476,17 +3561,21 @@ fun HomeScreen(
     }
 
     if (showNotificationsSheet) {
+        val notificationsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         androidx.compose.material3.ModalBottomSheet(
             onDismissRequest = { showNotificationsSheet = false },
+            sheetState = notificationsSheetState,
             containerColor = if (isDarkMode) Color(0xFF18181B) else Color.White
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(24.dp)
+                    .padding(horizontal = 24.dp, vertical = 16.dp)
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .openUiStaggeredArrival(index = 0, offsetYDp = 12f),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -3495,6 +3584,10 @@ fun HomeScreen(
                         Spacer(modifier = Modifier.width(10.dp))
                         Text("Notifications & Alerts", color = textColor, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     }
+                    IconButton(
+                        onClick = { showNotificationsSheet = false },
+                        modifier = Modifier.testTag("notifications_close_button")
+                    ) {
                         Icon(Icons.Filled.Close, "Close", tint = subTextColor)
                     }
                 }
@@ -3509,7 +3602,9 @@ fun HomeScreen(
                     Card(
                         colors = CardDefaults.cardColors(containerColor = Color(0xFF3B82F6).copy(alpha = 0.15f)),
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .openUiStaggeredArrival(index = 1, offsetYDp = 14f)
                     ) {
                         Row(
                             modifier = Modifier.padding(12.dp),
@@ -3533,18 +3628,31 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.height(16.dp))
                 }
 
-                Text("Notifications", color = subTextColor, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                Text(
+                    "Notifications",
+                    color = subTextColor,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.openUiStaggeredArrival(index = 2, offsetYDp = 10f)
+                )
                 Spacer(modifier = Modifier.height(8.dp))
 
                 if (notificationsList.value.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(32.dp)
+                            .openUiStaggeredArrival(index = 3, offsetYDp = 14f),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Text("No notifications yet.", color = subTextColor, style = MaterialTheme.typography.bodyMedium)
                     }
                 } else {
-                    notificationsList.value.forEach { alert ->
+                    notificationsList.value.forEachIndexed { idx, alert ->
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .openUiStaggeredArrival(index = (idx + 3).coerceAtMost(7), offsetYDp = 14f)
                                 .padding(vertical = 6.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(glassBg)
@@ -3593,6 +3701,7 @@ fun HomeScreen(
         }
     }
 }
+}
 
 @Composable
 fun PlatformsScreen(isDarkMode: Boolean, onSelectPlatform: (Platform) -> Unit) {
@@ -3604,15 +3713,32 @@ fun PlatformsScreen(isDarkMode: Boolean, onSelectPlatform: (Platform) -> Unit) {
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(modifier = Modifier.widthIn(max = 600.dp)) {
             Spacer(modifier = Modifier.height(16.dp))
-            Text("Supported Platforms", color = textColor, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text(
+                "Supported Platforms",
+                color = textColor,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.openUiStaggeredArrival(index = 0, offsetYDp = 12f)
+            )
             Spacer(modifier = Modifier.height(8.dp))
-            Text("Download videos, photos, and audio from all ${Platform.entries.size} supported platforms in original quality.", color = subTextColor, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "Download videos, photos, and audio from all ${Platform.entries.size} supported platforms in original quality.",
+                color = subTextColor,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.openUiStaggeredArrival(index = 1, offsetYDp = 12f)
+            )
             Spacer(modifier = Modifier.height(20.dp))
             LazyVerticalGrid(columns = GridCells.Fixed(2), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 100.dp)) {
-                items(Platform.entries, key = { it.name }) { platform ->
+                itemsIndexed(Platform.entries, key = { _, p -> p.name }) { idx, platform ->
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .openUiStaggeredArrival(
+                                index = if (idx < 8) (idx / 2) + 1 else 0,
+                                offsetYDp = 18f,
+                                staggerMs = 42L,
+                                initialScale = 0.94f
+                            )
                             .openUiSpringPress(pressedScale = 0.95f)
                             .clickable { onSelectPlatform(platform) },
                         colors = CardDefaults.cardColors(containerColor = glassBg),
@@ -3650,10 +3776,23 @@ fun SettingsScreen(isDarkMode: Boolean, onToggleDarkMode: (Offset?) -> Unit, onN
     Column(modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(modifier = Modifier.widthIn(max = 600.dp)) {
             Spacer(modifier = Modifier.height(16.dp))
-            Text("Settings", color = textColor, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text(
+                "Settings",
+                color = textColor,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.openUiStaggeredArrival(index = 0, offsetYDp = 12f)
+            )
             Spacer(modifier = Modifier.height(20.dp))
 
-            Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = glassBg), shape = RoundedCornerShape(20.dp), border = androidx.compose.foundation.BorderStroke(1.dp, glassBorder)) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .openUiStaggeredArrival(index = 1, offsetYDp = 18f, staggerMs = 45L),
+                colors = CardDefaults.cardColors(containerColor = glassBg),
+                shape = RoundedCornerShape(20.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, glassBorder)
+            ) {
                 Column {
                     Row(modifier = Modifier.fillMaxWidth().clickable { onToggleDarkMode(settingsToggleCenterHolder[0]) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Row(verticalAlignment = Alignment.CenterVertically) {

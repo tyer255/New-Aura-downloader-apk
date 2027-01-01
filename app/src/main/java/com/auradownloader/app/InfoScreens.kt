@@ -30,7 +30,10 @@ fun InfoScreenLayout(
     val glassBorder = if (isDarkMode) Color.White.copy(alpha = 0.12f) else Color(0xFFE2E8F0)
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.openUiStaggeredArrival(index = 0, offsetYDp = 10f)
+        ) {
             IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Back", tint = textColor) }
             Spacer(modifier = Modifier.width(8.dp))
             Text(title, color = textColor, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -40,6 +43,7 @@ fun InfoScreenLayout(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .openUiStaggeredArrival(index = 1, offsetYDp = 18f, staggerMs = 45L)
                 .verticalScroll(rememberScrollState())
                 .clip(RoundedCornerShape(20.dp))
                 .background(glassBg)

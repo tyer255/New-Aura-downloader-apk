@@ -157,7 +157,9 @@ fun AppUpdatesScreen(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .openUiStaggeredArrival(index = 0, offsetYDp = 10f)
             ) {
                 IconButton(
                     onClick = onBack,
@@ -182,7 +184,9 @@ fun AppUpdatesScreen(
 
             // Hero status card
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .openUiStaggeredArrival(index = 1, offsetYDp = 18f, staggerMs = 45L),
                 colors = CardDefaults.cardColors(containerColor = glassBg),
                 shape = RoundedCornerShape(24.dp),
                 border = BorderStroke(1.dp, glassBorder)
@@ -383,7 +387,9 @@ fun AppUpdatesScreen(
 
             // Build details card
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .openUiStaggeredArrival(index = 2, offsetYDp = 18f, staggerMs = 50L),
                 colors = CardDefaults.cardColors(containerColor = glassBg),
                 shape = RoundedCornerShape(20.dp),
                 border = BorderStroke(1.dp, glassBorder)

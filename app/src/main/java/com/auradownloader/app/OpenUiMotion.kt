@@ -22,6 +22,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 
 /**
  * Motion tokens adapted from the 21ar/open-ui interaction methodology:
@@ -136,4 +139,41 @@ fun rememberOpenUiArrivalOffset(triggerKey: Any?): Float {
         )
     }
     return progress.value
+}
+
+/**
+ * GPU-only staggered spring arrival for section headers, cards, and bottom-sheet rows.
+ * Reads animation progress strictly inside graphicsLayer so entering a screen never triggers
+ * per-frame recompositions or layout passes.
+ */
+fun Modifier.openUiStaggeredArrival(
+    index: Int = 0,
+    triggerKey: Any? = Unit,
+    offsetYDp: Float = 16f,
+    staggerMs: Long = 32L,
+    initialScale: Float = 0.96f
+): Modifier = composed {
+    val progress = remember(triggerKey) { Animatable(0f) }
+    val offsetYPx = with(LocalDensity.current) { offsetYDp.dp.toPx() }
+    val cappedIndex = index.coerceIn(0, 7)
+
+    LaunchedEffect(triggerKey) {
+        if (cappedIndex > 0 && staggerMs > 0L) {
+            delay(cappedIndex * staggerMs)
+        }
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = OpenUiSprings.Snappy
+        )
+    }
+
+    this.graphicsLayer {
+        val p = progress.value
+        val clampedAlpha = p.coerceIn(0f, 1f)
+        val scale = initialScale + (1f - initialScale) * p
+        alpha = clampedAlpha
+        translationY = (1f - p) * offsetYPx
+        scaleX = scale
+        scaleY = scale
+    }
 }
