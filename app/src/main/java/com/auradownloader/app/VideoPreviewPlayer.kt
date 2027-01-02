@@ -169,7 +169,11 @@ private suspend fun resolvePreviewPlayableUrl(rawUrl: String): String? = withCon
         val req = Request.Builder()
             .url(sseUrl)
             .addHeader("User-Agent", BROWSER_USER_AGENT)
-            .addHeader("X-Aura-Api-Key", ApiSecurity.API_KEY)
+            .apply {
+                if (ApiSecurity.shouldSendApiKey(sseUrl)) {
+                    addHeader("X-Aura-Api-Key", ApiSecurity.API_KEY)
+                }
+            }
             .get()
             .build()
         okHttpClient.newCall(req).execute().use { res ->
@@ -669,12 +673,9 @@ fun InlineVideoPreviewPlayer(
     val exoPlayer = remember(context, isPlayerActive) {
         if (!isPlayerActive) null
         else {
-            val dataSourceFactory = DefaultHttpDataSource.Factory()
-                .setUserAgent(BROWSER_USER_AGENT)
-                .setAllowCrossProtocolRedirects(true)
-                .setDefaultRequestProperties(
-                    mapOf("X-Aura-Api-Key" to ApiSecurity.API_KEY)
-                )
+            val dataSourceFactory = ApiSecurity.createScopedHttpDataSourceFactory(
+                userAgent = BROWSER_USER_AGENT
+            )
             ExoPlayer.Builder(context)
                 .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
                 .setAudioAttributes(

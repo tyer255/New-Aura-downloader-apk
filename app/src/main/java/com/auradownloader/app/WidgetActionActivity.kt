@@ -122,7 +122,11 @@ class WidgetActionActivity : Activity() {
                             val req = okhttp3.Request.Builder()
                                 .url(initialUrl)
                                 .addHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-                                .addHeader("X-Aura-Api-Key", ApiSecurity.API_KEY)
+                                .apply {
+                                    if (ApiSecurity.shouldSendApiKey(initialUrl)) {
+                                        addHeader("X-Aura-Api-Key", ApiSecurity.API_KEY)
+                                    }
+                                }
                                 .build()
                             val res = okHttpClient.newCall(req).execute()
                             if (res.isSuccessful) {
@@ -153,7 +157,9 @@ class WidgetActionActivity : Activity() {
                     val request = android.app.DownloadManager.Request(android.net.Uri.parse(finalDirectUrl))
                     request.setTitle(title.ifEmpty { "Aura Download" })
                     request.setDescription("Downloading $ext file...")
-                    request.addRequestHeader("X-Aura-Api-Key", ApiSecurity.API_KEY)
+                    if (ApiSecurity.shouldSendApiKey(finalDirectUrl)) {
+                        request.addRequestHeader("X-Aura-Api-Key", ApiSecurity.API_KEY)
+                    }
                     request.setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                     request.setAllowedOverMetered(true)
                     request.setAllowedOverRoaming(true)

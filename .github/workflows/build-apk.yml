@@ -49,22 +49,36 @@ jobs:
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            echo "Restoring debug.keystore from DEBUG_KEYSTORE_BASE64 secret..."
-            echo "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > ./debug.keystore
-          elif [ -f ./debug.keystore.base64 ]; then
+          EXPECTED_SHA256="551e7440c2cece99e56c748a6a896d44a8f09d5aa947ae7a1c21218ce1d0e5ff"
+          if [ -f ./debug.keystore.base64 ]; then
             echo "Restoring debug.keystore from repository debug.keystore.base64..."
             tr -d '[:space:]' < ./debug.keystore.base64 | base64 -d > ./debug.keystore
+          elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "Restoring debug.keystore from DEBUG_KEYSTORE_BASE64 secret..."
+            echo "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > ./debug.keystore
           elif [ ! -f ./debug.keystore ]; then
-            echo "Warning: No saved keystore found. Generating temporary debug.keystore..."
-            keytool -genkey -v -keystore ./debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            echo "Error: No canonical debug.keystore or debug.keystore.base64 found. Refusing to generate a random key that would cause package-conflict errors on update."
+            exit 1
           fi
           if [ ! -s ./debug.keystore ]; then
             echo "Error: debug.keystore is missing or empty."
             exit 1
           fi
-          echo "Signing certificate fingerprint:"
-          keytool -list -v -keystore ./debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA256:|SHA1:" || true
+          KS_SHA256=$(keytool -list -v -keystore ./debug.keystore -storepass android -alias androiddebugkey | grep -m1 "SHA256:" | awk '{print $2}' | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          echo "Signing certificate SHA-256: $KS_SHA256"
+          if [ "$KS_SHA256" != "$EXPECTED_SHA256" ]; then
+            echo "Error: Keystore SHA-256 mismatch! Expected $EXPECTED_SHA256 but got $KS_SHA256."
+            echo "This would break in-place updates with 'package conflicts with an existing package'."
+            exit 1
+          fi
+
+      - name: Configure runtime secrets for build
+        env:
+          AURA_API_KEY: ${{ secrets.AURA_API_KEY }}
+        run: |
+          if [ -n "$AURA_API_KEY" ]; then
+            printf 'AURA_API_KEY=%s\n' "$AURA_API_KEY" > ./.env
+          fi
 
       - name: Build debug APK
         env:
@@ -81,6 +95,7 @@ jobs:
       - name: Verify debug APK
         run: |
           EXPECTED_APK="app/build/outputs/apk/debug/app-debug.apk"
+          EXPECTED_SHA256="551e7440c2cece99e56c748a6a896d44a8f09d5aa947ae7a1c21218ce1d0e5ff"
           if [ ! -f "$EXPECTED_APK" ]; then
             echo "Error: Expected debug APK $EXPECTED_APK was not found!"
             echo "Discovered APK files inside app/build/outputs/apk:"
@@ -102,6 +117,16 @@ jobs:
           if [ "$EXPECTED_APK" != "app/build/outputs/apk/debug/app-debug.apk" ]; then
             echo "Error: APK path is not exactly app/build/outputs/apk/debug/app-debug.apk."
             exit 1
+          fi
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APKSIGNER=$(find "$SDK_DIR/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
+            APK_SHA256=$("$APKSIGNER" verify --print-certs "$EXPECTED_APK" | grep -m1 "certificate SHA-256 digest:" | awk '{print $NF}' | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+            echo "Verified APK SHA-256: $APK_SHA256"
+            if [ "$APK_SHA256" != "$EXPECTED_SHA256" ]; then
+              echo "Error: Built APK signature ($APK_SHA256) does not match canonical fingerprint ($EXPECTED_SHA256)!"
+              exit 1
+            fi
           fi
           echo "Verified exact debug APK path: $EXPECTED_APK"
 

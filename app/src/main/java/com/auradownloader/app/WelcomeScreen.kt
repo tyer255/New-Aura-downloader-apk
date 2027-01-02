@@ -26,10 +26,12 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -67,6 +69,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -87,8 +90,7 @@ private data class WelcomeCardSpec(
     val platform: Platform,
     val handle: String,
     val desc: String,
-    val ambientColor: Color,
-    val innerGlowColor: Color
+    val ambientColor: Color
 )
 
 private val WelcomeCards = listOf(
@@ -96,43 +98,37 @@ private val WelcomeCards = listOf(
         platform = Platform.INSTAGRAM,
         handle = "@Instagram",
         desc = "Reels, Stories & Posts",
-        ambientColor = Color(0xFFE1306C),
-        innerGlowColor = Color(0xFFE1306C)
+        ambientColor = Color(0xFFE1306C)
     ),
     WelcomeCardSpec(
         platform = Platform.TIKTOK,
         handle = "@TikTok",
         desc = "No Watermark HD Video",
-        ambientColor = Color(0xFF25F4EE),
-        innerGlowColor = Color(0xFFFE2C55)
+        ambientColor = Color(0xFF25F4EE)
     ),
     WelcomeCardSpec(
         platform = Platform.YOUTUBE,
         handle = "@YouTube",
         desc = "4K Video & Shorts",
-        ambientColor = Color(0xFFFF0033),
-        innerGlowColor = Color(0xFFFF1432)
+        ambientColor = Color(0xFFFF0033)
     ),
     WelcomeCardSpec(
         platform = Platform.X,
         handle = "@X",
         desc = "Clips, GIFs & Media",
-        ambientColor = Color(0xFF94A3B8),
-        innerGlowColor = Color(0xFFCBD5E1)
+        ambientColor = Color(0xFF94A3B8)
     ),
     WelcomeCardSpec(
         platform = Platform.FACEBOOK,
         handle = "@Facebook",
         desc = "Watch Reels & Videos",
-        ambientColor = Color(0xFF1877F2),
-        innerGlowColor = Color(0xFF3B82F6)
+        ambientColor = Color(0xFF1877F2)
     ),
     WelcomeCardSpec(
         platform = Platform.PINTEREST,
         handle = "@Pinterest",
         desc = "HD Pins & Video Ideas",
-        ambientColor = Color(0xFFE60023),
-        innerGlowColor = Color(0xFFFF4B4B)
+        ambientColor = Color(0xFFE60023)
     )
 )
 
@@ -247,8 +243,8 @@ fun WelcomeScreen(
                             drawCircle(
                                 brush = Brush.radialGradient(
                                     colors = listOf(
-                                        ambientColor.copy(alpha = 0.24f),
-                                        ambientColor.copy(alpha = 0.07f),
+                                        ambientColor.copy(alpha = 0.14f),
+                                        ambientColor.copy(alpha = 0.04f),
                                         Color.Transparent
                                     ),
                                     center = Offset(size.width * 0.5f, size.height * 0.5f),
@@ -619,19 +615,6 @@ private fun WelcomePlatformCard(
                         }
                         y += dotSpacing
                     }
-                    // Inner per-platform ambient radial glow
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                spec.innerGlowColor.copy(alpha = 0.34f),
-                                Color.Transparent
-                            ),
-                            center = Offset(size.width * 0.5f, size.height * 0.54f),
-                            radius = size.minDimension * 0.56f
-                        ),
-                        center = Offset(size.width * 0.5f, size.height * 0.54f),
-                        radius = size.minDimension * 0.56f
-                    )
                 }
         ) {
             // Top-left download arrow badge concentrically aligned with the 24.dp well
@@ -653,13 +636,12 @@ private fun WelcomePlatformCard(
                 )
             }
 
-            Platform3DIcon(
+            WelcomeBrandIcon(
                 platform = spec.platform,
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(top = 6.dp)
-                    .size(iconSize),
-                isDarkMode = true
+                    .size(iconSize)
             )
         }
 
@@ -688,6 +670,110 @@ private fun WelcomePlatformCard(
                 overflow = TextOverflow.Ellipsis
             )
         }
+    }
+}
+
+/**
+ * Crisp, solid glossy platform tile matching the original Welcome carousel icons
+ * (no translucent glass wash or red/pink radial glow behind the logo).
+ */
+@Composable
+private fun WelcomeBrandIcon(
+    platform: Platform,
+    modifier: Modifier = Modifier
+) {
+    val tileShape = RoundedCornerShape(percent = 28)
+    val tileBrush = remember(platform) {
+        when (platform) {
+            Platform.INSTAGRAM -> Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFF4C35DE),
+                    Color(0xFF833AB4),
+                    Color(0xFFE1306C),
+                    Color(0xFFF97316),
+                    Color(0xFFFFD55C)
+                ),
+                start = Offset(Float.POSITIVE_INFINITY, 0f),
+                end = Offset(0f, Float.POSITIVE_INFINITY)
+            )
+            Platform.TIKTOK -> Brush.linearGradient(
+                colors = listOf(Color(0xFF272A35), Color(0xFF111218))
+            )
+            Platform.YOUTUBE -> Brush.linearGradient(
+                colors = listOf(Color(0xFFFF304F), Color(0xFFE60023), Color(0xFF8C0015))
+            )
+            Platform.X -> Brush.linearGradient(
+                colors = listOf(Color(0xFF474D5D), Color(0xFF222530), Color(0xFF12141A))
+            )
+            Platform.FACEBOOK -> Brush.linearGradient(
+                colors = listOf(Color(0xFF3B9AFF), Color(0xFF1877F2), Color(0xFF0B46A8))
+            )
+            Platform.PINTEREST -> Brush.linearGradient(
+                colors = listOf(Color(0xFFFF4B4B), Color(0xFFE60023), Color(0xFF7A0715))
+            )
+            else -> Brush.linearGradient(
+                colors = listOf(platform.brandColor, platform.brandColor)
+            )
+        }
+    }
+    val rimBrush = remember(platform) {
+        if (platform == Platform.TIKTOK) {
+            Brush.linearGradient(
+                colors = listOf(Color(0xFF25F4EE), Color.White.copy(alpha = 0.4f), Color(0xFFFE2C55))
+            )
+        } else {
+            Brush.linearGradient(
+                colors = listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.16f))
+            )
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .clip(tileShape)
+            .background(tileBrush)
+            .border(if (platform == Platform.TIKTOK) 1.4.dp else 1.dp, rimBrush, tileShape),
+        contentAlignment = Alignment.Center
+    ) {
+        if (platform != Platform.TIKTOK) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.55f)
+                    .align(Alignment.TopCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.White.copy(alpha = 0.30f), Color.Transparent)
+                        )
+                    )
+            )
+        }
+
+        val iconModifier = Modifier
+            .fillMaxSize()
+            .padding(14.dp)
+
+        if (platform == Platform.TIKTOK) {
+            Icon(
+                painter = painterResource(id = platform.iconResId),
+                contentDescription = null,
+                tint = Color(0xFF25F4EE),
+                modifier = iconModifier.offset(x = (-1.6).dp, y = (-1.2).dp)
+            )
+            Icon(
+                painter = painterResource(id = platform.iconResId),
+                contentDescription = null,
+                tint = Color(0xFFFE2C55),
+                modifier = iconModifier.offset(x = 1.6.dp, y = 1.2.dp)
+            )
+        }
+
+        Icon(
+            painter = painterResource(id = platform.iconResId),
+            contentDescription = platform.displayName,
+            tint = Color.White,
+            modifier = iconModifier
+        )
     }
 }
 

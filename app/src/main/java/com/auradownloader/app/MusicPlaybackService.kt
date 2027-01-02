@@ -592,16 +592,15 @@ class MusicPlaybackService : Service() {
                 exoPlayer
             } ?: return
 
-            val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-                .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-                .setConnectTimeoutMs(30000)
-                .setReadTimeoutMs(30000)
-                .setAllowCrossProtocolRedirects(true)
-                .setDefaultRequestProperties(mapOf(
+            val httpDataSourceFactory = ApiSecurity.createScopedHttpDataSourceFactory(
+                userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                connectTimeoutMs = 30000,
+                readTimeoutMs = 30000,
+                extraHeaders = mapOf(
                     "Accept" to "*/*",
-                    "Icy-MetaData" to "1",
-                    "X-Aura-Api-Key" to ApiSecurity.API_KEY
-                ))
+                    "Icy-MetaData" to "1"
+                )
+            )
 
             val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(finalSource))
             if (finalSource.contains(".mp3") || finalSource.contains("audio/mpeg") || finalSource.contains("savetube")) {

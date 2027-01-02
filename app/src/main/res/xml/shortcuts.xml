@@ -8,7 +8,7 @@
         android:shortcutLongLabel="@string/shortcut_quick_download">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.auradownloader.app"
+            android:targetPackage="com.aistudio.auradownloader.yhjxqz"
             android:targetClass="com.auradownloader.app.MainActivity">
             <extra android:name="shortcut_action" android:value="quick_download"/>
         </intent>
@@ -21,7 +21,7 @@
         android:shortcutLongLabel="@string/shortcut_youtube_shorts">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.auradownloader.app"
+            android:targetPackage="com.aistudio.auradownloader.yhjxqz"
             android:targetClass="com.auradownloader.app.MainActivity">
             <extra android:name="shortcut_action" android:value="youtube_shorts"/>
         </intent>

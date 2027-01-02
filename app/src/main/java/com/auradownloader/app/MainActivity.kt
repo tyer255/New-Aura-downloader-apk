@@ -188,6 +188,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.positionInParent
 
 data class MediaQuality(
     val label: String,
@@ -229,13 +230,61 @@ data class DownloadResult(
 
 
 object ApiSecurity {
-    const val API_KEY = "AURA-ANDROID-LIVE-2026-v2-KEY_auradownloader_ai_studio"
+    private const val BACKEND_HOST = "auradownloader.ai.studio"
 
-    fun getBaseUrl(): String = "https://auradownloader.ai.studio"
+    val API_KEY: String
+        get() = BuildConfig.AURA_API_KEY
+            .takeIf { it.isNotBlank() && it != "YOUR_AURA_API_KEY" }
+            .orEmpty()
+
+    fun getBaseUrl(): String = "https://$BACKEND_HOST"
     fun getDownloadUrl(): String = getBaseUrl() + "/api/download"
     fun getLyricsUrl(): String = getBaseUrl() + "/api/lyrics"
     fun getProxyUrl(): String = getBaseUrl() + "/api/proxy-download"
     fun getHealthUrl(): String = getBaseUrl() + "/api/health"
+
+    fun isTrustedBackendUrl(rawUrl: String): Boolean {
+        val parsed = runCatching { android.net.Uri.parse(rawUrl) }.getOrNull() ?: return false
+        return parsed.scheme.equals("https", ignoreCase = true) &&
+            parsed.host.equals(BACKEND_HOST, ignoreCase = true)
+    }
+
+    fun shouldSendApiKey(rawUrl: String): Boolean =
+        API_KEY.isNotEmpty() && isTrustedBackendUrl(rawUrl)
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun createScopedHttpDataSourceFactory(
+        userAgent: String,
+        connectTimeoutMs: Int = 30000,
+        readTimeoutMs: Int = 30000,
+        extraHeaders: Map<String, String> = emptyMap()
+    ): androidx.media3.datasource.DataSource.Factory {
+        val base = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+            .setUserAgent(userAgent)
+            .setConnectTimeoutMs(connectTimeoutMs)
+            .setReadTimeoutMs(readTimeoutMs)
+            .setAllowCrossProtocolRedirects(true)
+            .apply {
+                if (extraHeaders.isNotEmpty()) setDefaultRequestProperties(extraHeaders)
+            }
+        return androidx.media3.datasource.DataSource.Factory {
+            val delegate = base.createDataSource()
+            object : androidx.media3.datasource.DataSource by delegate {
+                override fun open(dataSpec: androidx.media3.datasource.DataSpec): Long {
+                    val scopedSpec = if (shouldSendApiKey(dataSpec.uri.toString())) {
+                        dataSpec.buildUpon()
+                            .setHttpRequestHeaders(
+                                dataSpec.httpRequestHeaders + ("X-Aura-Api-Key" to API_KEY)
+                            )
+                            .build()
+                    } else {
+                        dataSpec
+                    }
+                    return delegate.open(scopedSpec)
+                }
+            }
+        }
+    }
 }
 
 const val BROWSER_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
@@ -308,7 +357,7 @@ fun buildThumbnailRequest(context: Context, rawUrl: String): coil.request.ImageR
         .allowHardware(false)
         .addHeader("User-Agent", BROWSER_USER_AGENT)
         .addHeader("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
-    if (normalized.startsWith(ApiSecurity.getBaseUrl(), ignoreCase = true)) {
+    if (ApiSecurity.shouldSendApiKey(normalized)) {
         builder.addHeader("X-Aura-Api-Key", ApiSecurity.API_KEY)
     }
     return builder.build()
@@ -513,10 +562,15 @@ val okHttpClient = OkHttpClient.Builder()
 fun warmUpBackend() {
     CoroutineScope(Dispatchers.IO).launch {
         try {
+            val healthUrl = ApiSecurity.getHealthUrl()
             val req = Request.Builder()
-                .url(ApiSecurity.getHealthUrl())
+                .url(healthUrl)
                 .addHeader("User-Agent", "AuraDownloaderFast/2.0")
-                .addHeader("X-Aura-Api-Key", ApiSecurity.API_KEY)
+                .apply {
+                    if (ApiSecurity.shouldSendApiKey(healthUrl)) {
+                        addHeader("X-Aura-Api-Key", ApiSecurity.API_KEY)
+                    }
+                }
                 .build()
             okHttpClient.newCall(req).enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {}
@@ -700,14 +754,20 @@ fun fetchBackendApi(url: String, retryCount: Int = 1): DownloadResult? {
                 .url(backendUrl)
                 .post(requestBody)
                 .addHeader("Content-Type", "application/json")
-                .addHeader("X-Aura-Api-Key", ApiSecurity.API_KEY)
+                .apply {
+                    if (ApiSecurity.shouldSendApiKey(backendUrl)) {
+                        addHeader("X-Aura-Api-Key", ApiSecurity.API_KEY)
+                    }
+                }
                 .addHeader("User-Agent", "AuraDownloaderApp/2.0")
                 .build()
 
             val response = okHttpClient.newCall(request).execute()
             if (response.isSuccessful) {
                 val resStr = response.body?.string() ?: ""
-                android.util.Log.d("BackendNetworkClient", "Raw backend response body for URL ($url): $resStr")
+                if (BuildConfig.DEBUG) {
+                    android.util.Log.d("BackendNetworkClient", "Raw backend response received (${resStr.length} chars)")
+                }
                 val rootJson = JSONObject(resStr)
                 val json = rootJson.optJSONObject("data") ?: rootJson.optJSONObject("result") ?: rootJson
 
@@ -851,7 +911,7 @@ fun fetchBackendApi(url: String, retryCount: Int = 1): DownloadResult? {
                 val fetchedArtist = json.optNonNullString("artist", "author", "author_name").takeIf { it.isNotEmpty() }
                 val fetchedAudio = normalizeMediaUrl(json.optNonNullString("audioUrl", "previewAudioUrl", "audio"), baseApiUrl).takeIf { it.isNotEmpty() }
 
-                if (finalQs.isNotEmpty() || carousel.isNotEmpty()) {
+                if (finalQs.isNotEmpty() || carousel.isNotEmpty() || !fetchedAudio.isNullOrEmpty()) {
                     return DownloadResult(
                         success = true,
                         title = title,
@@ -863,10 +923,29 @@ fun fetchBackendApi(url: String, retryCount: Int = 1): DownloadResult? {
                         mediaType = mediaType,
                         carouselItems = carousel
                     )
-                } else if (!success) {
-                    val msg = json.optNonNullString("message", "error").ifEmpty { "Extraction failed." }
+                } else {
+                    val msg = json.optNonNullString("message", "error")
+                        .ifEmpty { rootJson.optNonNullString("message", "error") }
+                        .ifEmpty { "This link is not supported or contains no downloadable media." }
                     return DownloadResult(false, "", "", emptyList(), msg)
                 }
+            } else if (response.code in listOf(400, 404, 415, 422)) {
+                val errBody = response.body?.string().orEmpty()
+                val serverMsg = runCatching {
+                    val errJson = JSONObject(errBody)
+                    errJson.optNonNullString("message", "error")
+                        .ifEmpty { errJson.optJSONObject("data")?.optNonNullString("message", "error").orEmpty() }
+                }.getOrDefault("")
+                response.close()
+                return DownloadResult(
+                    success = false,
+                    title = "",
+                    thumbnailUrl = "",
+                    qualities = emptyList(),
+                    error = serverMsg.ifEmpty { "This link is not supported or no downloadable media was found." }
+                )
+            } else {
+                response.close()
             }
         } catch (e: Exception) {
             android.util.Log.e("BackendNetworkClient", "Attempt $attempt failed: ${e.message}")
@@ -906,13 +985,19 @@ suspend fun resolveDirectAudioUrl(resolveUrl: String, title: String = "", artist
         val req = Request.Builder()
             .url(fullUrl)
             .addHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-            .addHeader("X-Aura-Api-Key", ApiSecurity.API_KEY)
+            .apply {
+                if (ApiSecurity.shouldSendApiKey(fullUrl)) {
+                    addHeader("X-Aura-Api-Key", ApiSecurity.API_KEY)
+                }
+            }
             .get()
             .build()
         val res = okHttpClient.newCall(req).execute()
         if (res.isSuccessful) {
             val body = res.body?.string() ?: ""
-            android.util.Log.d("BackendNetworkClient", "Raw resolve response for URL ($fullUrl): $body")
+            if (BuildConfig.DEBUG) {
+                android.util.Log.d("BackendNetworkClient", "Raw resolve response received (${body.length} chars)")
+            }
             if (body.trim().startsWith("{")) {
                 val json = JSONObject(body)
                 if (json.optBoolean("success", true) && json.has("url")) {
@@ -1037,9 +1122,60 @@ suspend fun fetchTrackLyrics(title: String, artist: String?, durationSec: Int = 
     null
 }
 
+private fun extractCleanHost(rawUrl: String): String {
+    val trimmed = rawUrl.trim()
+    if (trimmed.isEmpty()) return ""
+    val lower = trimmed.lowercase()
+    val withScheme = if (lower.startsWith("http://") || lower.startsWith("https://")) trimmed else "https://$trimmed"
+    return runCatching {
+        android.net.Uri.parse(withScheme).host?.lowercase()?.removePrefix("www.")?.removePrefix("m.").orEmpty()
+    }.getOrDefault("")
+}
+
+private fun buildUnsupportedLinkResult(rawUrl: String): DownloadResult {
+    val host = extractCleanHost(rawUrl)
+    val message = if (host.isNotEmpty() && host.contains(".")) {
+        "$host is not supported. This looks like a regular website link — please paste a video, photo, or audio link from one of our ${Platform.entries.size} supported platforms."
+    } else {
+        "This link is not supported. Please paste a valid video, photo, or audio link from one of our ${Platform.entries.size} supported platforms."
+    }
+    return DownloadResult(
+        success = false,
+        title = "",
+        thumbnailUrl = "",
+        qualities = emptyList(),
+        error = message
+    )
+}
+
+private fun normalizeInputUrl(rawUrl: String): String? {
+    val trimmed = rawUrl.trim()
+    if (trimmed.isEmpty()) return null
+    val lower = trimmed.lowercase()
+    if (lower.startsWith("spotify:")) return trimmed
+    if (trimmed.contains(" ") || trimmed.contains("\n")) return null
+    val candidate = when {
+        lower.startsWith("http://") || lower.startsWith("https://") -> trimmed
+        trimmed.contains(".") -> "https://$trimmed"
+        else -> return null
+    }
+    val host = runCatching { android.net.Uri.parse(candidate).host.orEmpty() }.getOrDefault("")
+    if (host.isEmpty() || !host.contains(".") || host.startsWith(".") || host.endsWith(".")) {
+        return null
+    }
+    return candidate
+}
+
 suspend fun extractWithCobalt(url: String): DownloadResult = withContext(Dispatchers.IO) {
-    val cleanUrl = url.trim()
+    val cleanUrl = normalizeInputUrl(url) ?: return@withContext DownloadResult(
+        success = false,
+        title = "",
+        thumbnailUrl = "",
+        qualities = emptyList(),
+        error = "Please paste a valid website link starting with https://."
+    )
     val lowerUrl = cleanUrl.lowercase()
+    val detectedPlatform = detectPlatformFromUrl(cleanUrl)
 
     warmUpBackend()
 
@@ -1322,13 +1458,19 @@ suspend fun extractWithCobalt(url: String): DownloadResult = withContext(Dispatc
     }
 
     return@withContext coroutineScope {
-        val fastMetaDeferred = async { fetchFastMeta(cleanUrl) }
+        val fastMetaDeferred = if (detectedPlatform != null) async { fetchFastMeta(cleanUrl) } else null
         val backendDeferred = async { fetchBackendApi(cleanUrl) }
 
-        val fastMeta = fastMetaDeferred.await()
         val backendRes = backendDeferred.await()
+        val fastMeta = fastMetaDeferred?.await()
 
-        if (backendRes != null && backendRes.success) {
+        val hasRealBackendMedia = backendRes != null && backendRes.success && (
+            backendRes.qualities.isNotEmpty() ||
+                backendRes.carouselItems.isNotEmpty() ||
+                !backendRes.previewAudioUrl.isNullOrEmpty()
+            )
+
+        if (hasRealBackendMedia && backendRes != null) {
             val finalTitle = if (backendRes.title.isNotEmpty() && backendRes.title != "Video Download" && backendRes.title != "Media Download") backendRes.title else (fastMeta?.title ?: "Media Download")
             val finalThumb = normalizeMediaUrl(
                 if (backendRes.thumbnailUrl.isNotEmpty()) backendRes.thumbnailUrl else (fastMeta?.thumbnailUrl ?: "")
@@ -1352,34 +1494,49 @@ suspend fun extractWithCobalt(url: String): DownloadResult = withContext(Dispatc
             )
         }
 
-        if (fastMeta != null && (fastMeta.title.isNotEmpty() || fastMeta.thumbnailUrl.isNotEmpty())) {
-            val fallbackQualities = mutableListOf<MediaQuality>()
-            if (fastMeta.streamUrl != null && fastMeta.streamUrl.isNotEmpty()) {
-                fallbackQualities.add(MediaQuality("Direct Media Stream (MP4)", null, fastMeta.streamUrl))
-            } else {
-                fallbackQualities.add(MediaQuality("Download High Quality Video (MP4)", null, "${ApiSecurity.getBaseUrl()}/api/get-youtube-link?url=${cleanUrl}&quality=720"))
-            }
-            fallbackQualities.add(MediaQuality("Download Audio Stream (MP3)", null, "${ApiSecurity.getBaseUrl()}/api/get-youtube-link?url=${cleanUrl}&quality=audio"))
-            
+        // Unsupported website: never invent fake download buttons or scrape webpage metadata into a fake preview.
+        if (detectedPlatform == null) {
+            return@coroutineScope buildUnsupportedLinkResult(cleanUrl)
+        }
+
+        // Respect explicit backend rejection (e.g., unsupported path, private post, no media found).
+        if (backendRes != null && !backendRes.success) {
+            return@coroutineScope DownloadResult(
+                success = false,
+                title = "",
+                thumbnailUrl = "",
+                qualities = emptyList(),
+                error = backendRes.error?.takeIf { it.isNotBlank() }
+                    ?: "Could not extract media from this link. Please check that it is public and try again."
+            )
+        }
+
+        // Only allow direct-stream fallback when a real media stream URL was discovered on a supported platform.
+        val directStream = fastMeta?.streamUrl?.takeIf {
+            it.isNotEmpty() && !it.contains("/api/get-youtube-link")
+        }
+        if (fastMeta != null && directStream != null) {
+            val fallbackQualities = mutableListOf(
+                MediaQuality("Direct Media Stream (MP4)", null, directStream)
+            )
             if (fastMeta.thumbnailUrl.isNotEmpty()) {
                 fallbackQualities.add(MediaQuality("High-Res Photo / Cover (JPG)", null, fastMeta.thumbnailUrl))
             }
-
-            if (fallbackQualities.isNotEmpty()) {
-                return@coroutineScope DownloadResult(
-                    success = true,
-                    title = fastMeta.title.ifEmpty { "Media Download" },
-                    thumbnailUrl = normalizeMediaUrl(fastMeta.thumbnailUrl),
-                    qualities = fallbackQualities
-                )
-            }
+            return@coroutineScope DownloadResult(
+                success = true,
+                title = fastMeta.title.ifEmpty { "Media Download" },
+                thumbnailUrl = normalizeMediaUrl(fastMeta.thumbnailUrl),
+                qualities = fallbackQualities
+            )
         }
 
-        if (backendRes != null && backendRes.error != null) {
-            return@coroutineScope DownloadResult(false, "", "", emptyList(), backendRes.error)
-        }
-
-        DownloadResult(false, "", "", emptyList(), "Unable to extract media. Please check the URL and try again.")
+        DownloadResult(
+            success = false,
+            title = "",
+            thumbnailUrl = "",
+            qualities = emptyList(),
+            error = "Could not extract media from this link right now. Please check that the post is public and try again."
+        )
     }
     }
 
@@ -1387,23 +1544,22 @@ suspend fun extractWithCobalt(url: String): DownloadResult = withContext(Dispatc
 
 fun getFallbackResult(url: String): DownloadResult {
     val cleanUrl = url.trim()
-    val ytId = extractYouTubeVideoId(cleanUrl)
-    val thumb = if (ytId != null) "https://i.ytimg.com/vi/$ytId/hqdefault.jpg" else ""
-    val title = if (ytId != null) "Video Download" else "Media Download"
-    
-    val qs = mutableListOf(
-        MediaQuality("Download High Quality Video (MP4)", null, "${ApiSecurity.getBaseUrl()}/api/get-youtube-link?url=${cleanUrl}&quality=720"),
-        MediaQuality("Download Audio Stream (MP3)", null, "${ApiSecurity.getBaseUrl()}/api/get-youtube-link?url=${cleanUrl}&quality=audio")
+    val normalized = normalizeInputUrl(cleanUrl) ?: return DownloadResult(
+        success = false,
+        title = "",
+        thumbnailUrl = "",
+        qualities = emptyList(),
+        error = "Please paste a valid website link starting with https://."
     )
-    if (thumb.isNotEmpty()) {
-        qs.add(MediaQuality("Thumbnail / Cover (JPG)", null, thumb))
+    if (detectPlatformFromUrl(normalized) == null) {
+        return buildUnsupportedLinkResult(normalized)
     }
-    
     return DownloadResult(
-        success = true,
-        title = title,
-        thumbnailUrl = thumb,
-        qualities = qs
+        success = false,
+        title = "",
+        thumbnailUrl = "",
+        qualities = emptyList(),
+        error = "Could not extract media from this link right now. Please check your connection and try again."
     )
 }
 
@@ -1534,7 +1690,7 @@ fun Platform3DIcon(
     isDarkMode: Boolean = true
 ) {
     val shape = when (platform) {
-        Platform.PINTEREST, Platform.REDDIT, Platform.FACEBOOK, Platform.SPOTIFY,
+        Platform.PINTEREST, Platform.REDDIT, Platform.FACEBOOK,
         Platform.TELEGRAM, Platform.PBS, Platform.GITHUB, Platform.WIKIMEDIA -> CircleShape
         else -> RoundedCornerShape(percent = 28)
     }
@@ -1542,7 +1698,12 @@ fun Platform3DIcon(
     val brandColor = platform.brandColor
 
     val backgroundBrush = remember(platform, isDarkMode) {
-        if (isDarkMode) {
+        if (platform == Platform.SPOTIFY) {
+            // Authentic Spotify app badge: black rounded square framing the green circle.
+            Brush.linearGradient(
+                colors = listOf(Color(0xFF1E1E1E), Color(0xFF121212), Color(0xFF000000))
+            )
+        } else if (isDarkMode) {
             Brush.linearGradient(
                 colors = listOf(
                     brandColor.copy(alpha = 0.35f),
@@ -1559,7 +1720,7 @@ fun Platform3DIcon(
                     colors = listOf(Color(0xFF7638FA), Color(0xFFD300C5), Color(0xFFFF0069), Color(0xFFFF7A00), Color(0xFFFFD600))
                 )
                 Platform.SPOTIFY -> Brush.linearGradient(
-                    colors = listOf(Color(0xFF1ED760), Color(0xFF1DB954), Color(0xFF15883E))
+                    colors = listOf(Color(0xFF1E1E1E), Color(0xFF121212), Color(0xFF000000))
                 )
                 Platform.SNAPCHAT -> Brush.linearGradient(
                     colors = listOf(Color(0xFFFFFC00), Color(0xFFFFEB3B), Color(0xFFFFD600))
@@ -1721,40 +1882,64 @@ fun Platform3DIcon(
                 .background(radialGlowBrush)
         )
 
-        // Center Emblem with 3D shadow and specular rim
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(10.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            // Drop Shadow for 3D depth
-            Icon(
-                painter = painterResource(id = platform.iconResId),
-                contentDescription = null,
-                tint = Color.Black.copy(alpha = if (platform == Platform.SNAPCHAT && !isDarkMode) 0.6f else 0.35f),
+        if (platform == Platform.SPOTIFY) {
+            // Authentic Spotify logo: glossy green circle inside black border, black soundwave bars in both light & dark modes.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize(0.72f)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(Color(0xFF1ED760), Color(0xFF1DB954), Color(0xFF15883E))
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = painterResource(id = platform.iconResId),
+                    contentDescription = platform.displayName,
+                    tint = Color(0xFF191414),
+                    modifier = Modifier.fillMaxSize(0.76f)
+                )
+            }
+        } else {
+            // Center Emblem with 3D shadow and specular rim
+            val useDarkEmblem = platform == Platform.SNAPCHAT && !isDarkMode
+            val emblemTint = if (useDarkEmblem) Color.Black else Color.White
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .offset(x = 0.dp, y = 1.5.dp)
-            )
+                    .padding(10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                // Drop Shadow for 3D depth
+                Icon(
+                    painter = painterResource(id = platform.iconResId),
+                    contentDescription = null,
+                    tint = Color.Black.copy(alpha = if (useDarkEmblem) 0.45f else 0.35f),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .offset(x = 0.dp, y = 1.5.dp)
+                )
 
-            // Top Specular Light Rim
-            Icon(
-                painter = painterResource(id = platform.iconResId),
-                contentDescription = null,
-                tint = Color.White.copy(alpha = 0.35f),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .offset(x = 0.dp, y = (-0.5).dp)
-            )
+                // Top Specular Light Rim
+                Icon(
+                    painter = painterResource(id = platform.iconResId),
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.35f),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .offset(x = 0.dp, y = (-0.5).dp)
+                )
 
-            // Main SVG Icon with original colors preserved
-            Icon(
-                painter = painterResource(id = platform.iconResId),
-                contentDescription = platform.displayName,
-                tint = if (platform == Platform.SNAPCHAT && !isDarkMode) Color.Black else Color.White,
-                modifier = Modifier.fillMaxSize()
-            )
+                // Main SVG Icon with authentic brand emblem contrast
+                Icon(
+                    painter = painterResource(id = platform.iconResId),
+                    contentDescription = platform.displayName,
+                    tint = emblemTint,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
     }
 }
@@ -2229,17 +2414,89 @@ fun HomeScreen(
         }
     }
 
-    var showSuccessAnimation by remember { mutableStateOf(false) }
-    DisposableEffect(context) {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: android.content.Context?, intent: Intent?) {
-                showSuccessAnimation = true
+    val buttonPhases = remember(result) { androidx.compose.runtime.mutableStateMapOf<String, DownloadKeyPhase>() }
+    val buttonDownloadIds = remember(result) { androidx.compose.runtime.mutableStateMapOf<String, Long>() }
+    val buttonDownloadProgress = remember(result) { androidx.compose.runtime.mutableStateMapOf<String, Int>() }
+    val buttonStartTimes = remember(result) { androidx.compose.runtime.mutableStateMapOf<String, Long>() }
+
+    LaunchedEffect(result, buttonDownloadIds.isNotEmpty()) {
+        while (buttonDownloadIds.isNotEmpty()) {
+            val dm = context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
+            val entries = buttonDownloadIds.entries.toList()
+            for ((key, id) in entries) {
+                val query = android.app.DownloadManager.Query().setFilterById(id)
+                val cursor = dm.query(query)
+                if (cursor != null) {
+                    try {
+                        if (cursor.moveToFirst()) {
+                            val statusIdx = cursor.getColumnIndex(android.app.DownloadManager.COLUMN_STATUS)
+                            val status = if (statusIdx != -1) cursor.getInt(statusIdx) else -1
+                            val dlIdx = cursor.getColumnIndex(android.app.DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+                            val totIdx = cursor.getColumnIndex(android.app.DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+                            if (dlIdx != -1 && totIdx != -1) {
+                                val dl = cursor.getLong(dlIdx)
+                                val tot = cursor.getLong(totIdx)
+                                if (tot > 0L) {
+                                    buttonDownloadProgress[key] = ((dl * 100L) / tot).toInt().coerceIn(0, 100)
+                                }
+                            }
+                            when (status) {
+                                android.app.DownloadManager.STATUS_SUCCESSFUL -> {
+                                    buttonDownloadIds.remove(key)
+                                    buttonDownloadProgress[key] = 100
+                                    val startedAt = buttonStartTimes[key] ?: 0L
+                                    coroutineScope.launch {
+                                        val elapsed = System.currentTimeMillis() - startedAt
+                                        val minSpinnerWait = (700L - elapsed).coerceAtLeast(0L)
+                                        if (minSpinnerWait > 0L) kotlinx.coroutines.delay(minSpinnerWait)
+                                        buttonPhases[key] = DownloadKeyPhase.DONE
+                                        buttonDownloadProgress.remove(key)
+                                        buttonStartTimes.remove(key)
+                                        kotlinx.coroutines.delay(1800L)
+                                        if (buttonPhases[key] == DownloadKeyPhase.DONE) {
+                                            buttonPhases[key] = DownloadKeyPhase.IDLE
+                                        }
+                                    }
+                                }
+                                android.app.DownloadManager.STATUS_FAILED -> {
+                                    buttonDownloadIds.remove(key)
+                                    buttonDownloadProgress.remove(key)
+                                    buttonStartTimes.remove(key)
+                                    buttonPhases[key] = DownloadKeyPhase.IDLE
+                                    Toast.makeText(context, "Download failed. Please try again.", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    } finally {
+                        cursor.close()
+                    }
+                }
             }
+            kotlinx.coroutines.delay(300L)
         }
-        androidx.core.content.ContextCompat.registerReceiver(context, receiver, IntentFilter("com.auradownloader.DOWNLOAD_COMPLETED"), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
-        onDispose {
-            context.unregisterReceiver(receiver)
-        }
+    }
+
+    val startKeyDownload: (String, MediaQuality, String, String) -> Unit = { key, quality, mediaTitle, thumb ->
+        buttonPhases[key] = DownloadKeyPhase.DOWNLOADING
+        buttonStartTimes[key] = System.currentTimeMillis()
+        buttonDownloadProgress.remove(key)
+        resolveAndTriggerDownload(
+            context = context,
+            coroutineScope = coroutineScope,
+            q = quality,
+            title = mediaTitle,
+            thumbnailUrl = thumb,
+            onDownloadStarted = { id ->
+                activeDownloadId = id
+                buttonDownloadIds[key] = id
+            },
+            onDownloadFailed = {
+                buttonDownloadIds.remove(key)
+                buttonDownloadProgress.remove(key)
+                buttonStartTimes.remove(key)
+                buttonPhases[key] = DownloadKeyPhase.IDLE
+            }
+        )
     }
     val clipboardManager = LocalClipboardManager.current
 
@@ -2363,11 +2620,34 @@ fun HomeScreen(
     val glassBg = if (isDarkMode) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.85f)
     val glassBorder = if (isDarkMode) Color.White.copy(alpha = 0.12f) else Color(0xFFE2E8F0)
 
+    val homeScrollState = rememberScrollState()
+    var resultSectionY by remember { mutableIntStateOf(0) }
+    val scrollTopMarginPx = with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.toPx().toInt() }
+    val scrollEase = remember { CubicBezierEasing(0.16f, 1f, 0.3f, 1f) }
+
+    LaunchedEffect(isDownloading, result) {
+        if (isDownloading) {
+            kotlinx.coroutines.delay(140L)
+            val target = (resultSectionY - scrollTopMarginPx).coerceAtLeast(0)
+            homeScrollState.animateScrollTo(
+                value = target.coerceAtMost(homeScrollState.maxValue),
+                animationSpec = tween(durationMillis = 520, easing = scrollEase)
+            )
+        } else if (result != null) {
+            kotlinx.coroutines.delay(240L)
+            val target = (resultSectionY - scrollTopMarginPx).coerceAtLeast(0)
+            homeScrollState.animateScrollTo(
+                value = target.coerceAtMost(homeScrollState.maxValue),
+                animationSpec = tween(durationMillis = 560, easing = scrollEase)
+            )
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(homeScrollState)
                 .padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -2614,78 +2894,139 @@ fun HomeScreen(
                     scaleIn(initialScale = 0.94f, animationSpec = OpenUiSprings.Snappy),
                 exit = fadeOut(tween(150)) + shrinkVertically(tween(180))
             ) {
-                val bannerAccent = clipboardPlatform?.takeIf { !isDarkBrandPlatform(it) }?.brandColor ?: Color(0xFF38BDF8)
-                Surface(
-                    onClick = {
-                        detectedClipboardUrl?.let { link ->
-                            url = link
-                            detectedClipboardUrl = null
-                            detectPlatformFromUrl(link)?.let { if (it != selectedPlatform) onPlatformSelected(it) }
-                            Toast.makeText(context, "⚡ Link pasted! Extracting...", Toast.LENGTH_SHORT).show()
-                            coroutineScope.launch {
-                                extractionProgress = 0f
-                                isDownloading = true
-                                result = null
-                                previewThumbnailUrl = extractYouTubeVideoId(link)?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
-                                previewTitle = null
-                                
+                val clipboardDomain = remember(detectedClipboardUrl) {
+                    val raw = detectedClipboardUrl.orEmpty()
+                    runCatching {
+                        val uri = android.net.Uri.parse(raw)
+                        val host = uri.host?.removePrefix("www.").orEmpty()
+                        val path = uri.path?.takeIf { it.length > 1 }.orEmpty()
+                        if (host.isNotEmpty()) host + path else raw
+                    }.getOrDefault(raw)
+                }
+                val triggerClipboardExtract = {
+                    detectedClipboardUrl?.let { link ->
+                        url = link
+                        detectedClipboardUrl = null
+                        detectPlatformFromUrl(link)?.let { if (it != selectedPlatform) onPlatformSelected(it) }
+                        coroutineScope.launch {
+                            extractionProgress = 0f
+                            isDownloading = true
+                            result = null
+                            previewThumbnailUrl = extractYouTubeVideoId(link)?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
+                            previewTitle = null
 
-                                try {
-                                    val extResult = kotlinx.coroutines.withTimeoutOrNull(60000L) {
-                                        extractWithCobalt(link)
-                                    } ?: getFallbackResult(link)
-                                    val pThumb = extResult.thumbnailUrl.ifEmpty { previewThumbnailUrl ?: "" }
-                                    if (pThumb.isNotEmpty()) {
-                                        try {
-                                            withContext(Dispatchers.IO) {
-                                                context.imageLoader.execute(buildThumbnailRequest(context, pThumb))
-                                            }
-                                        } catch (_: Exception) {}
-                                    }
-                                    result = extResult
-                                } catch (e: Exception) {
-                                    result = getFallbackResult(link)
-                                } finally {
-                                    extractionProgress = 1.0f
-                                    kotlinx.coroutines.delay(400L)
-                                    isDownloading = false
-                                    extractionProgress = 0f
+                            try {
+                                val extResult = kotlinx.coroutines.withTimeoutOrNull(60000L) {
+                                    extractWithCobalt(link)
+                                } ?: getFallbackResult(link)
+                                val pThumb = extResult.thumbnailUrl.ifEmpty { previewThumbnailUrl ?: "" }
+                                if (pThumb.isNotEmpty()) {
+                                    try {
+                                        withContext(Dispatchers.IO) {
+                                            context.imageLoader.execute(buildThumbnailRequest(context, pThumb))
+                                        }
+                                    } catch (_: Exception) {}
                                 }
+                                result = extResult
+                            } catch (e: Exception) {
+                                result = getFallbackResult(link)
+                            } finally {
+                                extractionProgress = 1.0f
+                                kotlinx.coroutines.delay(400L)
+                                isDownloading = false
+                                extractionProgress = 0f
                             }
                         }
-                    },
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color(0xFF1E293B),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, bannerAccent.copy(alpha = 0.55f)),
+                    }
+                }
+                val pillBg = if (isDarkMode) Color.White else Color(0xFF0F172A)
+                val pillFg = if (isDarkMode) Color(0xFF0F172A) else Color.White
+                val iconTileBg = if (isDarkMode) Color.White.copy(alpha = 0.08f) else Color(0xFF0F172A).copy(alpha = 0.06f)
+
+                Surface(
+                    onClick = { triggerClipboardExtract() },
+                    shape = RoundedCornerShape(18.dp),
+                    color = glassBg,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, glassBorder),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 12.dp)
-                        .openUiSpringPress(pressedScale = 0.96f)
+                        .padding(top = 8.dp)
+                        .openUiSpringPress(pressedScale = 0.98f)
+                        .testTag("clipboard_link_banner")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(iconTileBg),
+                            contentAlignment = Alignment.Center
+                        ) {
                             if (clipboardPlatform != null) {
-                                Platform3DIcon(platform = clipboardPlatform, modifier = Modifier.size(30.dp), isDarkMode = true)
-                            } else {
-                                Icon(Icons.Filled.FlashOn, null, tint = bannerAccent, modifier = Modifier.size(20.dp))
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    clipboardPlatform?.let { "${it.displayName.split(" ")[0]} Link Detected" } ?: "Copied Link Detected",
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold
+                                Icon(
+                                    painter = painterResource(id = clipboardPlatform.iconResId),
+                                    contentDescription = clipboardPlatform.displayName,
+                                    tint = if (isDarkMode) Color.White else if (clipboardPlatform == Platform.SNAPCHAT) Color(0xFF0F172A) else clipboardPlatform.brandColor,
+                                    modifier = Modifier.size(19.dp)
                                 )
-                                Text(detectedClipboardUrl ?: "", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.Link,
+                                    contentDescription = null,
+                                    tint = textColor,
+                                    modifier = Modifier.size(19.dp)
+                                )
                             }
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Extract >", color = bannerAccent, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = clipboardPlatform?.let { "${it.displayName.split(" ")[0]} link" } ?: "Copied link",
+                                color = textColor,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = clipboardDomain,
+                                color = subTextColor,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(100.dp))
+                                .background(pillBg)
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Paste",
+                                color = pillFg,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        IconButton(
+                            onClick = { detectedClipboardUrl = null },
+                            modifier = Modifier.testTag("clipboard_link_dismiss")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Dismiss",
+                                tint = subTextColor,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -2888,7 +3229,13 @@ fun HomeScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(
+                modifier = Modifier
+                    .height(24.dp)
+                    .onGloballyPositioned { coords ->
+                        resultSectionY = coords.positionInParent().y.toInt()
+                    }
+            )
 
             AnimatedVisibility(
                 visible = isDownloading,
@@ -2921,16 +3268,8 @@ fun HomeScreen(
                 result?.let { r ->
                     if (r.success) {
                     var selectedPlaylistTrack by remember(r) { mutableStateOf<SpotifyTrack?>(null) }
-                    // Result UI
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(glassBg)
-                            .border(1.dp, glassBorder, RoundedCornerShape(22.dp))
-                            .padding(16.dp)
-                    ) {
-                        Column {
+                    // Result UI rendered directly on the screen without an outer popup box
+                    Column(modifier = Modifier.fillMaxWidth()) {
                             val finalThumbnail = r.thumbnailUrl
                                 .ifEmpty { previewThumbnailUrl ?: "" }
                                 .ifEmpty { r.carouselItems.firstOrNull { !it.thumbnail.isNullOrEmpty() }?.thumbnail ?: "" }
@@ -3251,11 +3590,24 @@ fun HomeScreen(
                                                         }
                                                     }
                                                 }
-                                                    TextButton(
+                                                val itemKey = "carousel|${item.url}"
+                                                DownloadKeyButton(
+                                                    phase = buttonPhases[itemKey] ?: DownloadKeyPhase.IDLE,
+                                                    idleLabel = "Download",
+                                                    downloadingLabel = "Saving...",
+                                                    doneLabel = "Saved",
+                                                    isDarkMode = isDarkMode,
+                                                    progressPercent = buttonDownloadProgress[itemKey],
+                                                    compact = true,
+                                                    cornerRadius = 8.dp,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(6.dp)
+                                                        .testTag("carousel_download_button"),
                                                     onClick = {
                                                         val action = {
                                                             val q = MediaQuality(if (item.type == "video") "Download Video" else "Download Image", null, item.url)
-                                                            resolveAndTriggerDownload(context, coroutineScope, q, r.title, item.thumbnail ?: "") { id -> activeDownloadId = id }
+                                                            startKeyDownload(itemKey, q, r.title, item.thumbnail ?: "")
                                                         }
                                                         if (android.os.Build.VERSION.SDK_INT <= 28 && androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                                                             pendingDownloadAction = action
@@ -3263,13 +3615,8 @@ fun HomeScreen(
                                                         } else {
                                                             action()
                                                         }
-                                                    },
-                                                    modifier = Modifier.fillMaxWidth().height(36.dp),
-                                                    shape = RoundedCornerShape(0.dp, 0.dp, 12.dp, 12.dp),
-                                                    contentPadding = PaddingValues(0.dp)
-                                                ) {
-                                                    Text("Download", style = MaterialTheme.typography.labelSmall)
-                                                }
+                                                    }
+                                                )
                                             }
                                         }
                                     }
@@ -3316,45 +3663,39 @@ fun HomeScreen(
                             }
                             Spacer(modifier = Modifier.height(10.dp))
 
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                val isDarkBrandFill = isDarkBrandPlatform(selectedPlatform)
-                                val isLightBrandFill = selectedPlatform == Platform.SNAPCHAT
-                                val downloadFillColor = if (isDarkBrandFill) Color(0xFF10B981) else selectedPlatform.brandColor
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 r.qualities.forEach { q ->
                                     val isZip = q.label.contains("zip", true)
-                                    val qInteractionSource = remember(q.url, q.label) { MutableInteractionSource() }
-                                    val isQPressed by qInteractionSource.collectIsPressedAsState()
-                                    val qFillColor = if (isZip) Color(0xFF15803D) else downloadFillColor
-                                    val qFillFraction by animateFloatAsState(
-                                        targetValue = if (isQPressed) 1f else 0f,
-                                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                                        label = "quality_btn_fill"
-                                    )
-                                    val qContentTint = when {
-                                        isQPressed && isLightBrandFill && !isZip -> Color.Black
-                                        isQPressed || isZip -> Color.White
-                                        else -> textColor
+                                    val qKey = "${q.url}|${q.label}"
+                                    val iconVector = when {
+                                        isZip -> Icons.Filled.FolderZip
+                                        q.label.contains("Audio", true) || q.label.contains("mp3", true) -> Icons.Filled.Audiotrack
+                                        q.label.contains("Thumbnail", true) || q.label.contains("jpg", true) -> Icons.Filled.Image
+                                        else -> Icons.Filled.VideoFile
                                     }
-                                    val qSubTint = when {
-                                        isQPressed && isLightBrandFill && !isZip -> Color.Black.copy(alpha = 0.75f)
-                                        isQPressed || isZip -> Color.White.copy(alpha = 0.85f)
-                                        else -> subTextColor
+                                    val badgeTint = if (isZip) {
+                                        Color.White.copy(alpha = 0.90f)
+                                    } else {
+                                        selectedPlatform.brandColor
                                     }
-                                    val qIconTint = when {
-                                        isQPressed && isLightBrandFill && !isZip -> Color.Black
-                                        isQPressed || isZip -> Color.White
-                                        else -> selectedPlatform.brandColor
-                                    }
-                                    Button(
+                                    DownloadKeyButton(
+                                        phase = buttonPhases[qKey] ?: DownloadKeyPhase.IDLE,
+                                        idleLabel = q.label,
+                                        downloadingLabel = "Downloading...",
+                                        doneLabel = "Downloaded",
+                                        fileSize = q.size,
+                                        progressPercent = buttonDownloadProgress[qKey],
+                                        isDarkMode = isDarkMode,
+                                        isZip = isZip,
+                                        trailingIcon = iconVector,
+                                        trailingIconTint = badgeTint,
+                                        cornerRadius = 12.dp,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("quality_download_button"),
                                         onClick = {
                                             val action = {
-                                                resolveAndTriggerDownload(
-                                                    context = context,
-                                                    coroutineScope = coroutineScope,
-                                                    q = q,
-                                                    title = r.title,
-                                                    thumbnailUrl = r.thumbnailUrl
-                                                )
+                                                startKeyDownload(qKey, q, r.title, r.thumbnailUrl)
                                             }
                                             if (android.os.Build.VERSION.SDK_INT <= 28 && androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                                                 pendingDownloadAction = action
@@ -3362,68 +3703,8 @@ fun HomeScreen(
                                             } else {
                                                 action()
                                             }
-                                        },
-                                        interactionSource = qInteractionSource,
-                                        contentPadding = PaddingValues(0.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .graphicsLayer {
-                                                val s = if (isQPressed) 0.985f else 1f
-                                                scaleX = s
-                                                scaleY = s
-                                            }
-                                            .clip(RoundedCornerShape(12.dp)),
-                                        shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = if (isZip) Color(0xFF1DB954) else if (isDarkMode) Color.White.copy(0.1f) else Color.White,
-                                            contentColor = qContentTint
-                                        ),
-                                        border = if (isZip) null else androidx.compose.foundation.BorderStroke(1.dp, if (isQPressed) qFillColor else glassBorder)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .drawBehind {
-                                                    if (qFillFraction > 0.001f) {
-                                                        val fillH = size.height * qFillFraction
-                                                        drawRect(
-                                                            color = qFillColor,
-                                                            topLeft = Offset(0f, size.height - fillH),
-                                                            size = androidx.compose.ui.geometry.Size(size.width, fillH)
-                                                        )
-                                                    }
-                                                }
-                                        ) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .padding(horizontal = 16.dp)
-                                                    .zIndex(1f),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    val iconVector = when {
-                                                        isZip -> Icons.Filled.FolderZip
-                                                        q.label.contains("Audio", true) || q.label.contains("mp3", true) -> Icons.Filled.Audiotrack
-                                                        q.label.contains("Thumbnail", true) || q.label.contains("jpg", true) -> Icons.Filled.Image
-                                                        else -> Icons.Filled.VideoFile
-                                                    }
-                                                    Icon(iconVector, null, modifier = Modifier.size(18.dp), tint = qIconTint)
-                                                    Spacer(modifier = Modifier.width(8.dp))
-                                                    Text(q.label, fontWeight = FontWeight.Bold, color = qContentTint)
-                                                }
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    if (q.size != null) {
-                                                        Text(q.size, color = qSubTint, style = MaterialTheme.typography.bodySmall)
-                                                        Spacer(modifier = Modifier.width(8.dp))
-                                                    }
-                                                    Icon(Icons.Filled.Download, "Download", modifier = Modifier.size(16.dp), tint = qSubTint)
-                                                }
-                                            }
                                         }
-                                    }
+                                    )
                                 }
                             }
                             
@@ -3447,20 +3728,111 @@ fun HomeScreen(
                                 }
                             }
                         }
-                    }
                 } else {
-                    // Error UI
-                    Box(
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFFFF0000).copy(alpha = 0.1f)).border(1.dp, Color(0xFFFF0000).copy(alpha = 0.3f), RoundedCornerShape(16.dp)).padding(16.dp)
+                    // Clean Unsupported / Error Message Card
+                    val errorMsg = r.error?.takeIf { it.isNotBlank() }
+                        ?: "This link couldn't be processed right now. Please check the link and try again."
+                    val isUnsupported = errorMsg.contains("not supported", ignoreCase = true) ||
+                        errorMsg.contains("website", ignoreCase = true) ||
+                        errorMsg.contains("valid link", ignoreCase = true)
+                    val badHost = remember(url) { extractCleanHost(url) }
+                    val accentTint = if (isUnsupported) {
+                        if (isDarkMode) Color(0xFFFBBF24) else Color(0xFFD97706)
+                    } else {
+                        if (isDarkMode) Color(0xFFF87171) else Color(0xFFDC2626)
+                    }
+                    val iconTileBg = accentTint.copy(alpha = if (isDarkMode) 0.14f else 0.10f)
+                    val actionBg = if (isDarkMode) Color.White.copy(alpha = 0.08f) else Color(0xFF0F172A).copy(alpha = 0.06f)
+
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = glassBg,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, glassBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("error_message_card")
                     ) {
-                        Column {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.Error, null, tint = Color(0xFFFF4D4D), modifier = Modifier.size(24.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Extraction Failed", color = Color(0xFFFF4D4D), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(iconTileBg),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (isUnsupported) Icons.Filled.LinkOff else Icons.Filled.ErrorOutline,
+                                        contentDescription = if (isUnsupported) "Unsupported link" else "Extraction error",
+                                        tint = accentTint,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (isUnsupported) "Unsupported Link" else "Couldn't Extract",
+                                        color = textColor,
+                                        fontWeight = FontWeight.SemiBold,
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                    if (badHost.isNotEmpty()) {
+                                        Text(
+                                            text = badHost,
+                                            color = subTextColor,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(text = r.error ?: "An unknown error occurred.", color = textColor, style = MaterialTheme.typography.bodyMedium)
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = errorMsg,
+                                color = subTextColor,
+                                style = MaterialTheme.typography.bodyMedium,
+                                lineHeight = 20.sp
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                Surface(
+                                    onClick = {
+                                        url = ""
+                                        result = null
+                                        previewThumbnailUrl = null
+                                        previewTitle = null
+                                        extractionProgress = 0f
+                                    },
+                                    shape = RoundedCornerShape(100.dp),
+                                    color = actionBg,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("error_clear_button")
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "Clear link",
+                                            color = textColor,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -3481,20 +3853,7 @@ fun HomeScreen(
         FloatingDownloadProgress(progress = (actualDownloadProgress ?: 0) / 100f)
     }
     
-    if (showSuccessAnimation) {
-        Box(modifier = Modifier.fillMaxSize().zIndex(100f).background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.Center) {
-            val composition by rememberLottieComposition(LottieCompositionSpec.RawRes(com.auradownloader.app.R.raw.success_anim))
-            LottieAnimation(
-                composition = composition,
-                iterations = 1,
-                modifier = Modifier.size(200.dp)
-            )
-        }
-        LaunchedEffect(Unit) {
-            kotlinx.coroutines.delay(2000)
-            showSuccessAnimation = false
-        }
-    }
+    // Completion is shown inline on the emerald 3D DownloadKeyButton (no full-screen checkmark overlay).
 
     if (showHistory) {
         val historySheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -3851,13 +4210,23 @@ fun SettingsScreen(isDarkMode: Boolean, onToggleDarkMode: (Offset?) -> Unit, onN
                         onNavigate(Screen.FAQ.route)
                     }
                     HorizontalDivider(color = glassBorder)
-                    SettingItem(isDarkMode, Icons.Filled.Share, "Share App", "Share with your friends") {
-                        val sendIntent: Intent = Intent().apply {
+                    SettingItem(
+                        isDarkMode = isDarkMode,
+                        icon = Icons.Filled.Share,
+                        title = "Share App",
+                        subtitle = "Share with your friends",
+                        modifier = Modifier.testTag("settings_share_app_item")
+                    ) {
+                        val shareUrl = "https://auradownloaderapk.ai.studio"
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Aura Downloader Link", shareUrl))
+                        Toast.makeText(context, "Link copied!", Toast.LENGTH_SHORT).show()
+                        val sendIntent = Intent().apply {
                             action = Intent.ACTION_SEND
-                            putExtra(Intent.EXTRA_TEXT, "Download videos easily with Aura Downloader: ${ApiSecurity.getBaseUrl()}")
+                            putExtra(Intent.EXTRA_TEXT, "Download videos easily with Aura Downloader: $shareUrl")
                             type = "text/plain"
                         }
-                        context.startActivity(Intent.createChooser(sendIntent, null))
+                        context.startActivity(Intent.createChooser(sendIntent, "Share Aura Downloader"))
                     }
                 }
             }
@@ -5364,7 +5733,8 @@ fun resolveAndTriggerDownload(
     q: MediaQuality,
     title: String,
     thumbnailUrl: String,
-    onDownloadStarted: (Long) -> Unit = {}
+    onDownloadStarted: (Long) -> Unit = {},
+    onDownloadFailed: () -> Unit = {}
 ) {
     coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
         var downloadUrl = q.url
@@ -5439,20 +5809,27 @@ fun resolveAndTriggerDownload(
                 setMimeType(mimeType)
                 addRequestHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
                 addRequestHeader("Accept", "*/*")
-                addRequestHeader("X-Aura-Api-Key", ApiSecurity.API_KEY)
+                if (ApiSecurity.shouldSendApiKey(downloadUrl)) {
+                    addRequestHeader("X-Aura-Api-Key", ApiSecurity.API_KEY)
+                }
                 setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, fileName)
                 setAllowedOverMetered(true)
                 setAllowedOverRoaming(true)
             }
             
-            val downloadManager = context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
-            val downloadId = downloadManager.enqueue(request)
-            onDownloadStarted(downloadId)
-            
-            PreferencesHelper.saveDownload(context, title, downloadUrl, thumbnailUrl)
-            
-            android.widget.Toast.makeText(context, "Download started: $title", android.widget.Toast.LENGTH_SHORT).show()
+            try {
+                val downloadManager = context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
+                val downloadId = downloadManager.enqueue(request)
+                onDownloadStarted(downloadId)
+
+                PreferencesHelper.saveDownload(context, title, downloadUrl, thumbnailUrl)
+
+                android.widget.Toast.makeText(context, "Download started: $title", android.widget.Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                onDownloadFailed()
+                android.widget.Toast.makeText(context, "Could not start download. Please try again.", android.widget.Toast.LENGTH_SHORT).show()
+            }
         }
     }
 }
